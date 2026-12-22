@@ -30,6 +30,6 @@ The compiled `Seuil` object can be evaluated repeatedly against different inputs
 
 ## Prerequisites
 
-- Rust 1.77.0 or later (MSRV)
+- Rust 1.88.0 or later (MSRV)
 - Basic familiarity with `serde_json` for constructing JSON values
 - No system-level dependencies -- seuil-rs is pure Rust with no C bindings

@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Evaluator::new` takes the chain AST as `Option<&Ast>`, and
   `Evaluator::evaluate` requires the AST to outlive the arena borrow.
 - `indexmap` is no longer a dependency.
+- The minimum supported Rust version is 1.88, and CI checks it. The declared
+  1.77 had stopped building: the `regress` dependency needs 1.88.
 - `Value` has a new `Partial` variant, and `Error` has two new variants.
 
 ## [0.1.0] - 2026-04-04

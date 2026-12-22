@@ -12,7 +12,7 @@ serde_json = "1"  # for JSON input
 
 ## Minimum Supported Rust Version
 
-The MSRV is **1.77.0**. This is enforced in CI and specified in `Cargo.toml` via the `rust-version` field.
+The MSRV is **1.88.0**. This is enforced in CI and specified in `Cargo.toml` via the `rust-version` field.
 
 ## Feature Flags
 

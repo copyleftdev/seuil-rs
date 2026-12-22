@@ -10,7 +10,7 @@ readme = "README.md"
 keywords = ["jsonata", "json", "query", "transform", "edi"]
 categories = ["parser-implementations", "encoding", "data-structures", "compilers"]
 documentation = "https://docs.rs/seuil"
-rust-version = "1.77.0"
+rust-version = "1.88.0"
 
 [features]
 default = []
