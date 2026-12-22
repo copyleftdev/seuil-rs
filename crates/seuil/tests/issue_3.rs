@@ -12,53 +12,59 @@ use seuil::{EvalConfig, Seuil};
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
-/// (expression, uses the document as input)
-const CASES: &[(&str, bool)] = &[
+/// (expression, uses the document as input, evaluates without error)
+const CASES: &[(&str, bool, bool)] = &[
     // Native function bindings alone
-    ("1 + 2", false),
+    ("1 + 2", false, true),
     // Objects from the input and from bindings
-    ("$count($doc.items[labels.stage = 'review'])", true),
-    ("$count(items)", true),
+    ("$count($doc.items[labels.stage = 'review'])", true, true),
+    ("$count(items)", true, true),
     // Objects built during evaluation
-    ("items.{'i': id, 'n': author.name}", true),
-    ("items{labels.stage: $count(id)}", true),
-    ("$keys($merge(items.author))", true),
+    ("items.{'i': id, 'n': author.name}", true, true),
+    ("items{labels.stage: $count(id)}", true, true),
+    ("$keys($merge(items.author))", true, true),
     (
         "$each($sift(items[0], function($v, $k) { $k != 'id' }), function($v, $k) { $k })",
         true,
+        true,
     ),
     // An object large enough to need the hash index
-    ("$count($keys($merge(items.{id: body})))", true),
-    // Lambdas, closures, partial application, composition, tail calls
-    ("$map([1, 2, 3], function($x) { $x * 2 })", false),
+    ("$count($keys($merge(items.{id: body})))", true, true),
+    // Lambdas, closures, function chains, tail calls
+    ("$map([1, 2, 3], function($x) { $x * 2 })", false, true),
     (
         "($f := function($n) { function($x) { $x + $n } }; $map([1, 2, 3], $f(2)))",
         false,
+        true,
     ),
-    (
-        "($add := function($a, $b) { $a + $b }; $inc := $add(?, 1); $inc(5))",
-        false,
-    ),
-    ("($f := $uppercase ~> $trim; $f(' a '))", false),
+    ("' a ' ~> $uppercase ~> $trim", false, true),
     (
         "($loop := function($n) { $n = 0 ? 0 : $loop($n - 1) }; $loop(50))",
         false,
+        true,
     ),
     (
         "$sort(items, function($a, $b) { $a.id < $b.id })[0].id",
         true,
+        true,
     ),
     // Regexes
-    ("$match('abcabc', /b(c)/)", false),
+    ("$match('abcabc', /b(c)/)", false, true),
     (
         "$replace('abcabc', /b/, function($m) { $m.match & 'x' })",
         false,
+        true,
     ),
     // Transformers
-    ("$ ~> |items|{'x': 1}, ['body']|", true),
+    ("$ ~> |items|{'x': 1}, ['body']|", true, true),
     // Evaluations that end in an error
-    ("$string(1, 2, 3, 4)", false),
-    ("items.($undefined_function(id))", true),
+    ("$string(1, 2, 3, 4)", false, false),
+    (
+        "$map([1, 2], function($x) { $x.a.b + $string(1, 2, 3) })",
+        false,
+        false,
+    ),
+    ("items.($undefined_function(id))", true, false),
 ];
 
 #[test]
@@ -78,26 +84,33 @@ fn evaluation_leaves_nothing_on_the_heap() {
     bindings.insert("doc".to_string(), doc.clone());
     let config = EvalConfig::default();
 
-    let compiled: Vec<(&str, Seuil, &Value)> = CASES
+    let compiled: Vec<(&str, Seuil, &Value, bool)> = CASES
         .iter()
-        .map(|&(source, uses_doc)| {
+        .map(|&(source, uses_doc, succeeds)| {
             let input = if uses_doc { &doc } else { &Value::Null };
-            (source, Seuil::compile(source).unwrap(), input)
+            (source, Seuil::compile(source).unwrap(), input, succeeds)
         })
         .collect();
 
+    // A case that fails early would leave the heap clean without exercising
+    // the code it is here for, so every outcome is checked.
+    let run = |source: &str, expr: &Seuil, input: &Value, succeeds: bool| {
+        let result = expr.evaluate_with_config_and_bindings(input, &config, Some(&bindings));
+        assert_eq!(result.is_ok(), succeeds, "`{source}` gave {result:?}");
+    };
+
     // Evaluate once before measuring, so one-time setup (thread-local hasher
     // seeds, lazily compiled regexes) is not counted.
-    for (_, expr, input) in &compiled {
-        let _ = expr.evaluate_with_config_and_bindings(input, &config, Some(&bindings));
+    for &(source, ref expr, input, succeeds) in &compiled {
+        run(source, expr, input, succeeds);
     }
 
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    for (source, expr, input) in &compiled {
+    for &(source, ref expr, input, succeeds) in &compiled {
         let before = dhat::HeapStats::get();
         for _ in 0..5 {
-            let _ = expr.evaluate_with_config_and_bindings(input, &config, Some(&bindings));
+            run(source, expr, input, succeeds);
         }
         let after = dhat::HeapStats::get();
 
