@@ -73,7 +73,7 @@ assert_eq!(result, serde_json::json!(42.0));
 pub fn evaluate_empty(&self) -> seuil::Result<serde_json::Value>
 ```
 
-Evaluate with no input (input is `null`). Useful for expressions that are pure computations.
+Evaluate with no input: the context value is undefined, so `$` and any path give nothing. Useful for expressions that are pure computations. `evaluate_without_input(config, bindings)` does the same with a configuration and bindings.
 
 ```rust
 let expr = Seuil::compile("1 + 2")?;

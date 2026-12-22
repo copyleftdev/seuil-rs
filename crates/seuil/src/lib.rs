@@ -37,6 +37,7 @@ mod decimal;
 pub mod errors;
 pub mod evaluator;
 pub mod parser;
+pub mod signature;
 
 pub use errors::{Error, Span};
 
@@ -292,7 +293,8 @@ impl Seuil {
         self.evaluate(&json)
     }
 
-    /// Evaluate the compiled expression with no input (input is `null`).
+    /// Evaluate the compiled expression with no input: the context (`$`) is
+    /// undefined.
     ///
     /// Useful for pure computations that do not reference any input data.
     ///
@@ -307,7 +309,21 @@ impl Seuil {
     /// # Ok::<(), seuil::Error>(())
     /// ```
     pub fn evaluate_empty(&self) -> Result<serde_json::Value> {
-        self.evaluate(&serde_json::Value::Null)
+        self.evaluate_without_input(&EvalConfig::default(), None)
+    }
+
+    /// Evaluate with no input document, custom configuration and optional
+    /// variable bindings.
+    ///
+    /// No input is not the same as a `null` input: the context (`$`) is
+    /// undefined, so `$string()` gives nothing where it gives `"null"` for a
+    /// `null` document.
+    pub fn evaluate_without_input(
+        &self,
+        config: &EvalConfig,
+        bindings: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Result<serde_json::Value> {
+        self.run(None, config, bindings)
     }
 
     /// Evaluate with custom configuration.
@@ -370,12 +386,25 @@ impl Seuil {
         config: &EvalConfig,
         bindings: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Result<serde_json::Value> {
+        self.run(Some(input), config, bindings)
+    }
+
+    fn run(
+        &self,
+        input: Option<&serde_json::Value>,
+        config: &EvalConfig,
+        bindings: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Result<serde_json::Value> {
         use bumpalo::Bump;
         use evaluator::engine::Evaluator;
         use evaluator::value::Value;
 
+        let eval_store = evaluator::engine::EvalStore::new();
         let arena = Bump::new();
-        let input_val = Value::from_json(&arena, input);
+        let input_val = match input {
+            Some(input) => Value::from_json(&arena, input),
+            None => Value::undefined(&arena),
+        };
         let max_depth = config.max_depth.unwrap_or(usize::MAX);
         let time_limit_ms = config.time_limit_ms;
 
@@ -388,7 +417,8 @@ impl Seuil {
         )
         .with_memory_limit(config.memory_limit_bytes)
         .with_nesting_limit(config.max_nesting)
-        .with_stack_limit(config.max_stack_bytes);
+        .with_stack_limit(config.max_stack_bytes)
+        .with_eval_store(&eval_store);
         evaluator.bind_natives();
 
         // Bind $$ to the root input so expressions can reference it

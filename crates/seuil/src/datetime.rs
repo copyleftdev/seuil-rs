@@ -27,7 +27,8 @@ pub fn format_custom_date(date: &DateTime<FixedOffset>, picture: &str) -> Result
             continue;
         }
 
-        if ch == ']' && i + 1 < chars.len() && chars[i + 1] == ']' {
+        // Inside a component a `]` closes it, even when another follows.
+        if !inside_brackets && ch == ']' && i + 1 < chars.len() && chars[i + 1] == ']' {
             formatted_string.push(']');
             i += 2; // Skip both ]]
             continue;
@@ -85,7 +86,7 @@ fn check_balanced_brackets(picture: &str) -> Result<(), Error> {
             i += 2;
             continue;
         }
-        if ch == ']' && i + 1 < chars.len() && chars[i + 1] == ']' {
+        if !inside && ch == ']' && i + 1 < chars.len() && chars[i + 1] == ']' {
             i += 2;
             continue;
         }

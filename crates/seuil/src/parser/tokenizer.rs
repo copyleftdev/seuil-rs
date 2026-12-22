@@ -311,6 +311,28 @@ impl<'a> Tokenizer<'a> {
             | self.get_hex_digit()?)
     }
 
+    /// Read the rest of a function signature, the `<` that opens it having
+    /// just been read as a token: everything up to the `>` that closes it.
+    /// A signature is not made of expression tokens (`?:` and `>=` mean
+    /// something else in it), so it is taken as text.
+    ///
+    /// Stops early at a `{` or at the end of the input; the parser then
+    /// reports the missing `{` or the unfinished function.
+    pub fn read_signature(&mut self) -> String {
+        let mut text = String::from("<");
+        let mut depth = 1usize;
+        while depth > 0 && !self.eof() && self.peek() != '{' {
+            let c = self.bump();
+            match c {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => {}
+            }
+            text.push(c);
+        }
+        text
+    }
+
     pub fn next_token(&mut self) -> Result<Token> {
         use TokenKind::*;
 
@@ -421,7 +443,12 @@ impl<'a> Tokenizer<'a> {
                         self.bump();
                         NotEqual
                     }
-                    _ => ExclamationMark,
+                    _ => {
+                        return Err(Error::S0204UnknownOperator(
+                            self.current_span(),
+                            String::from("!"),
+                        ))
+                    }
                 },
 
                 '*' => match self.peek() {

@@ -1,6 +1,6 @@
 # JSONata Language
 
-seuil-rs implements the [JSONata](https://jsonata.org/) query and transformation language and passes 80% of the official test suite (1,267 of 1,580 cases). This section covers the language features supported by seuil.
+seuil-rs implements the [JSONata](https://jsonata.org/) query and transformation language and passes 1,603 of the 1,605 cases of the official test suite. This section covers the language features supported by seuil.
 
 ## Overview
 
@@ -8,7 +8,7 @@ JSONata is a lightweight, Turing-complete language for querying and transforming
 
 - **Path expressions** for navigating JSON structures
 - **Operators** for arithmetic, comparison, logic, and string operations
-- **47 built-in functions** for string manipulation, numeric operations, array/object transforms, and more
+- **66 built-in functions** for string manipulation, numeric operations, array/object transforms, and more
 - **Higher-order functions** (`$map`, `$filter`, `$reduce`, etc.) for functional-style data processing
 - **Lambda expressions** for inline function definitions
 - **Conditional expressions** for branching logic
@@ -30,7 +30,7 @@ JSONata is a lightweight, Turing-complete language for querying and transforming
 
 - [Path Expressions](./paths.md) -- navigating JSON structures
 - [Operators](./operators.md) -- arithmetic, comparison, logic, and more
-- [Functions](./functions.md) -- all 47 built-in functions
+- [Functions](./functions.md) -- all 66 built-in functions
 - [Higher-Order Functions](./higher-order.md) -- `$map`, `$filter`, `$reduce`, and friends
 - [Lambda Expressions](./lambdas.md) -- defining inline functions
 - [Conditionals](./conditionals.md) -- ternary expressions and truthy/falsy rules

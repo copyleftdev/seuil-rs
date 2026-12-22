@@ -24,7 +24,7 @@ cargo test --workspace
 ```
 
 The integration test suite in `crates/seuil/tests/` includes tests for:
-- All 47 built-in functions
+- All 66 built-in functions
 - All operators
 - Path expressions and predicates
 - Lambda expressions and closures
@@ -119,10 +119,11 @@ Fuzzing finds inputs that reach new code paths, which is especially effective at
 
 ## Spec Compliance
 
-seuil-rs is tested against the official JSONata test suite: 1,267 of its 1,580 cases pass.
+seuil-rs is tested against the official JSONata test suite: 1,603 of its 1,605 cases pass.
 
 - The passing cases live under `tests/testsuite/groups/`. `tests/official_suite.rs` fails if any of them stops passing, so CI holds this line
-- The 313 cases not supported yet live under `tests/testsuite/skip/` and are not run. Most cover `$formatInteger`, `$parseInteger`, `$formatNumber`, function signatures, the parent operator and transforms
+- The two other cases live under `tests/testsuite/skip/` and are not run. Their JSON holds an unpaired UTF-16 surrogate (`\ud800`), which cannot be loaded into a Rust string, so the D3140 error they expect cannot be provoked from Rust at all
+- The tests load JSON with `serde_json`'s `preserve_order` feature, because some cases expect `$keys` in document order. seuil keeps the key order of the value it is given
 - With the `bigdecimal` feature, 11 cases differ on purpose (numeric strings are accepted and results are not limited to a double); the test lists them by name
 
 To find skipped cases that have started passing and can move to `groups/`:

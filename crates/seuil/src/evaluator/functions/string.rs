@@ -397,6 +397,23 @@ pub fn fn_split<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resul
 
     let s = str_value.as_str();
     let sep_is_regex = matches!(separator, Value::Regex(_));
+    if !sep_is_regex && separator.is_function() {
+        // A function given as the separator is a matcher: called with the
+        // string, it gives the first match as an object. Only the shape of
+        // its answer is checked; matching with one is not supported.
+        let span = Span::at(context.char_index);
+        let found = (context.apply_fn)(span, context.input, separator, &[str_value])?;
+        let is_match = found.is_object()
+            && found.get_entry("start").is_some_and(Value::is_number)
+            && found.get_entry("end").is_some_and(Value::is_number);
+        if !is_match {
+            return Err(Error::T1010MatcherInvalid(span, context.name.to_string()));
+        }
+        return Err(Error::UnsupportedNode(
+            span,
+            "a custom matcher function as separator".to_string(),
+        ));
+    }
     if !sep_is_regex && !separator.is_string() {
         bad_arg!(context, 2);
     }
@@ -659,11 +676,6 @@ pub fn fn_match<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resul
         None => return Err(Error::D3010EmptyPattern(Span::at(context.char_index))),
     };
 
-    let regex = match pattern {
-        Value::Regex(rl) => rl.get_regex(),
-        _ => return Err(Error::D3010EmptyPattern(Span::at(context.char_index))),
-    };
-
     let limit = args.get(2).and_then(|v| {
         if v.is_number() {
             Some(v.as_f64() as usize)
@@ -671,6 +683,14 @@ pub fn fn_match<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resul
             None
         }
     });
+
+    let regex = match pattern {
+        Value::Regex(rl) => rl.get_regex(),
+        matcher if matcher.is_function() => {
+            return match_with_function(&context, value, matcher, limit);
+        }
+        _ => return Err(Error::D3010EmptyPattern(Span::at(context.char_index))),
+    };
 
     let input_str = value.as_str();
     let arena = context.arena;
@@ -711,6 +731,49 @@ pub fn fn_match<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resul
     } else {
         Ok(matches_arr)
     }
+}
+
+/// `$match` with a matcher function in place of a regex.
+///
+/// Called with the string, the matcher gives the first match as an object
+/// with `match`, `start`, `end`, `groups` and a function `next` that gives the
+/// following match, or nothing when there is none.
+fn match_with_function<'a>(
+    context: &FnContext<'a, '_>,
+    text: &'a Value<'a>,
+    matcher: &'a Value<'a>,
+    limit: Option<usize>,
+) -> Result<&'a Value<'a>> {
+    let arena = context.arena;
+    let span = Span::at(context.char_index);
+    let invalid = || Error::T1010MatcherInvalid(span, context.name.to_string());
+
+    let matches = Value::array(arena, ArrayFlags::SEQUENCE);
+    let mut found = (context.apply_fn)(span, context.input, matcher, &[text])?;
+    // Each round calls back into the evaluator, whose limits end a matcher
+    // that never runs out of matches.
+    while !found.is_undefined() && limit.is_none_or(|limit| matches.len() < limit) {
+        let field = |name: &str| found.get_entry(name).ok_or_else(invalid);
+        if !found.is_object() {
+            return Err(invalid());
+        }
+        let (matched, start, groups, next) = (
+            field("match")?,
+            field("start")?,
+            field("groups")?,
+            field("next")?,
+        );
+        if !start.is_number() || !field("end")?.is_number() || !next.is_function() {
+            return Err(invalid());
+        }
+        let entry = Value::object(arena);
+        entry.insert("match", matched);
+        entry.insert("index", start);
+        entry.insert("groups", groups);
+        matches.push(entry);
+        found = (context.apply_fn)(span, context.input, next, &[])?;
+    }
+    Ok(matches)
 }
 
 // ---------------------------------------------------------------------------

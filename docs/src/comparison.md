@@ -39,7 +39,7 @@ seuil-rs allocates all evaluation values in a bumpalo arena, which provides O(1)
 
 | Feature | jsonata-rs | seuil-rs |
 |---------|-----------|----------|
-| Built-in functions | 47 | **47** |
+| Built-in functions | 47 | **66** |
 | Operators | All | **All** |
 | Path expressions | Yes | **Yes** |
 | Predicates/filters | Yes | **Yes** |
@@ -49,14 +49,14 @@ seuil-rs allocates all evaluation values in a bumpalo arena, which provides O(1)
 | Partial application | Limited | **Yes** |
 | Regex support | Yes | **Yes (ECMAScript-compatible)** |
 | Date/time formatting | Yes | **Yes** |
-| Official test suite | Not published | **80% (1,267 of 1,580 cases)** |
+| Official test suite | Not published | **1,603 of 1,605 cases** |
 
 ## Testing
 
 | Testing Method | jsonata-rs | seuil-rs |
 |---------------|-----------|----------|
 | Unit tests | Yes | **Yes** |
-| JSONata spec tests | Partial | **80% pass, enforced in CI** |
+| JSONata spec tests | Partial | **1,603 of 1,605 pass, enforced in CI** |
 | Deterministic simulation (VOPR) | None | **10K+ seeds** |
 | Chaos fault injection | None | **9 fault categories** |
 | Property-based testing (proptest) | None | **~14K test cases** |

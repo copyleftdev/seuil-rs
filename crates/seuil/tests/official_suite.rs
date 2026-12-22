@@ -83,7 +83,9 @@ struct TestCase {
     unordered: bool,
 }
 
-fn parse_test_cases(json: &serde_json::Value) -> Vec<TestCase> {
+/// `directory` is where the case file is: a case can keep its expression in a
+/// file of its own beside it (`expr-file`).
+fn parse_test_cases(json: &serde_json::Value, directory: &Path) -> Vec<TestCase> {
     let items: Vec<&serde_json::Value> = match json {
         serde_json::Value::Array(arr) => arr.iter().collect(),
         obj @ serde_json::Value::Object(_) => vec![obj],
@@ -94,7 +96,13 @@ fn parse_test_cases(json: &serde_json::Value) -> Vec<TestCase> {
         .into_iter()
         .filter_map(|item| {
             let obj = item.as_object()?;
-            let expr = obj.get("expr")?.as_str()?.to_string();
+            let expr = match obj.get("expr").and_then(|expr| expr.as_str()) {
+                Some(expr) => expr.to_string(),
+                None => {
+                    let file = obj.get("expr-file")?.as_str()?;
+                    fs::read_to_string(directory.join(file)).ok()?
+                }
+            };
 
             // Determine expected error code -- could be "code" at top level or "error.code"
             let expected_code = obj
@@ -195,18 +203,18 @@ fn is_skip_path(path: &Path) -> bool {
 }
 
 /// Resolve input data for a test case.
-fn resolve_data(tc: &TestCase, suite_root: &Path) -> serde_json::Value {
+///
+/// `None` when the case names neither a dataset nor data: it is evaluated
+/// with no input, which is not the same as a `null` input.
+fn resolve_data(tc: &TestCase, suite_root: &Path) -> Option<serde_json::Value> {
     // If a named dataset is specified, load it
     if let Some(ref ds_name) = tc.dataset {
         if let Some(data) = load_dataset(ds_name, suite_root) {
-            return data;
+            return Some(data);
         }
     }
     // Otherwise use inline data if present
-    if let Some(ref data) = tc.data {
-        return data.clone();
-    }
-    serde_json::Value::Null
+    tc.data.clone()
 }
 
 /// Compare two JSON arrays as unordered sets (each element matched exactly once).
@@ -239,7 +247,10 @@ fn jsonata_values_equal_unordered(
     }
 }
 
-fn run_single_test(tc: &TestCase, input: &serde_json::Value) -> std::result::Result<(), String> {
+fn run_single_test(
+    tc: &TestCase,
+    input: &Option<serde_json::Value>,
+) -> std::result::Result<(), String> {
     // Build config
     // The suite thread has a large stack and the cases set their own depth
     // limits, some of which an unoptimized build reaches only past the
@@ -287,7 +298,11 @@ fn run_single_test(tc: &TestCase, input: &serde_json::Value) -> std::result::Res
     let bindings = tc._bindings.as_ref().and_then(|b| b.as_object());
 
     // Evaluate
-    match compiled.evaluate_with_config_and_bindings(input, &config, bindings) {
+    let outcome = match input {
+        Some(input) => compiled.evaluate_with_config_and_bindings(input, &config, bindings),
+        None => compiled.evaluate_without_input(&config, bindings),
+    };
+    match outcome {
         Ok(result) => {
             // If we expected an error, this is a failure
             if let Some(ref expected_code) = tc.expected_code {
@@ -494,7 +509,8 @@ fn official_test_suite() {
             }
         };
 
-        let test_cases = parse_test_cases(&json);
+        let directory = file_path.parent().unwrap_or(Path::new("."));
+        let test_cases = parse_test_cases(&json, directory);
         if test_cases.is_empty() {
             // Not a recognized test format -- skip silently
             continue;

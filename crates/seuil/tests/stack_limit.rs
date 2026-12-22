@@ -91,11 +91,15 @@ fn shallow_recursion_fits_in_the_default_limit() -> seuil::Result<()> {
 
 #[test]
 fn a_chain_of_partials_is_stopped() {
-    // No expression node is evaluated between the layers of the chain.
-    assert_stopped("($f := $reduce([1..100000], function($f, $i) { $f(?) }, $count); $f([1]))");
+    // The chain is built by a loop; no expression node is evaluated between
+    // its layers when it is called.
     assert_stopped(
-        "($f := $reduce([1..100000], function($f, $i) { ($p := $map(?, $f); $p) }, $count); \
-         $f(1))",
+        "($wrap := function($n, $f) { $n = 0 ? $f : $wrap($n - 1, $f(?)) }; \
+         $wrap(100000, $count)([1]))",
+    );
+    assert_stopped(
+        "($wrap := function($n, $f) { $n = 0 ? $f : $wrap($n - 1, $map(?, $f)) }; \
+         $wrap(100000, $count)(1))",
     );
 }
 

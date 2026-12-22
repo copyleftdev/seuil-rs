@@ -70,6 +70,23 @@ const CASES: &[(&str, bool, bool)] = &[
     ),
     // Transformers
     ("$ ~> |items|{'x': 1}, ['body']|", true, true),
+    // `$eval` compiles a syntax tree mid-evaluation, which no arena owns.
+    ("$sum([1, 2, 3].$eval('$ * 2'))", false, true),
+    (
+        "($f := $eval('function($x) { $x + 1 }'); $f(1))",
+        false,
+        true,
+    ),
+    ("$eval('1 +')", false, false),
+    // Signatures: arguments from the context, wrapped, and refused.
+    ("items.id.$string()", true, true),
+    ("$sum(1) + function($x)<n:n>{ $x }(2)", false, true),
+    ("$uppercase(1)", false, false),
+    (
+        "$formatNumber(1234.5, '#,##0.00') & $formatInteger(12, 'w')",
+        false,
+        true,
+    ),
     // Evaluations that end in an error
     ("$string(1, 2, 3, 4)", false, false),
     (

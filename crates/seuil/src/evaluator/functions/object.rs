@@ -194,7 +194,8 @@ pub fn fn_sift<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result
         let call_args: &[&'a Value<'a>] = match arity {
             0 => &[],
             1 => &[value],
-            _ => &[value, key_val],
+            2 => &[value, key_val],
+            _ => &[value, key_val, obj],
         };
         let include = (context.apply_fn)(span, context.input, func, call_args)?;
         if include.is_truthy() {
@@ -202,6 +203,10 @@ pub fn fn_sift<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result
         }
     }
 
+    // An object with nothing left in it is no result at all.
+    if result.entries().next().is_none() {
+        return Ok(Value::undefined(context.arena));
+    }
     Ok(result)
 }
 

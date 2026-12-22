@@ -98,6 +98,8 @@ pub enum Value<'a> {
         name: &'a str,
         arity: usize,
         func: fn(FnContext<'a, '_>, &[&'a Value<'a>]) -> Result<&'a Value<'a>>,
+        /// The argument types the function accepts, checked on every call.
+        signature: Option<&'static crate::signature::BuiltinSignature>,
     },
     Transformer {
         pattern: &'a Ast,
@@ -582,10 +584,16 @@ impl<'a> Value<'a> {
                 arena.alloc(Value::Object(new_map))
             }
             Value::Lambda { ast, input, env } => arena.alloc(Value::Lambda { ast, input, env }),
-            Value::NativeFn { name, arity, func } => arena.alloc(Value::NativeFn {
+            Value::NativeFn {
+                name,
+                arity,
+                func,
+                signature,
+            } => arena.alloc(Value::NativeFn {
                 name,
                 arity: *arity,
                 func: *func,
+                signature: *signature,
             }),
             Value::Transformer {
                 pattern,
