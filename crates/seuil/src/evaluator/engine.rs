@@ -25,6 +25,17 @@ type TransformUpdate<'a> = (
 // Evaluator
 // ---------------------------------------------------------------------------
 
+/// Where the native stack currently is: the address of a local variable.
+///
+/// Only the distance between two such addresses is used, to tell how much
+/// stack evaluation has consumed. Taking an address and turning it into an
+/// integer is safe code.
+#[inline(never)]
+fn stack_address() -> usize {
+    let marker = 0u8;
+    std::ptr::addr_of!(marker) as usize
+}
+
 pub struct Evaluator<'a, 'env> {
     arena: &'a Bump,
     env: &'env dyn Environment,
@@ -34,6 +45,9 @@ pub struct Evaluator<'a, 'env> {
     max_depth: usize,
     time_limit_ms: Option<u64>,
     memory_limit_bytes: Option<usize>,
+    stack_limit_bytes: Option<usize>,
+    /// Address of a local in `new`, the reference point for stack use.
+    stack_base: usize,
     start_timestamp: u64,
     scope: std::cell::RefCell<ScopeStack<'a>>,
 }
@@ -57,6 +71,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             max_depth,
             time_limit_ms,
             memory_limit_bytes: None,
+            stack_limit_bytes: None,
+            stack_base: stack_address(),
             start_timestamp,
             scope: std::cell::RefCell::new(ScopeStack::new(arena)),
         }
@@ -66,6 +82,20 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     /// arena take more than `limit_bytes`. `None` means no limit.
     pub fn with_memory_limit(mut self, limit_bytes: Option<usize>) -> Self {
         self.memory_limit_bytes = limit_bytes;
+        self
+    }
+
+    /// Fail with [`Error::StackLimitExceeded`] once evaluation has used more
+    /// than `limit_bytes` of native stack, measured from this call. `None`
+    /// means no limit.
+    ///
+    /// The depth limit counts nesting, but how much stack a level takes
+    /// depends on the build: an unoptimized build needs over ten times what
+    /// an optimized one does. This limit bounds the stack itself, so deep
+    /// recursion ends in an error and never in a stack overflow.
+    pub fn with_stack_limit(mut self, limit_bytes: Option<usize>) -> Self {
+        self.stack_limit_bytes = limit_bytes;
+        self.stack_base = stack_address();
         self
     }
 
@@ -107,6 +137,11 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         if let Some(limit) = self.time_limit_ms {
             if self.env.elapsed_millis(self.start_timestamp) >= limit {
                 return Err(Error::TimeLimitExceeded { limit_ms: limit });
+            }
+        }
+        if let Some(limit) = self.stack_limit_bytes {
+            if self.stack_base.abs_diff(stack_address()) > limit {
+                return Err(Error::StackLimitExceeded { limit_bytes: limit });
             }
         }
         if let Some(limit) = self.memory_limit_bytes {
@@ -1672,7 +1707,14 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     arena: self.arena,
                     apply_fn: &apply_fn,
                 };
-                func(context, args)
+                // A built-in that calls back into the expression (`$map`,
+                // `$reduce`, `$sort`...) nests native frames that no AST node
+                // accounts for. Count it, so recursion through callbacks meets
+                // the depth limit like any other.
+                self.depth.set(self.depth.get() + 1);
+                let result = func(context, args);
+                self.depth.set(self.depth.get() - 1);
+                result
             }
             Value::Transformer {
                 pattern,

@@ -15,6 +15,9 @@ pub struct EvalConfig<'a> {
     /// Maximum memory usage in bytes. Default: None (unlimited).
     pub memory_limit_bytes: Option<usize>,
 
+    /// Maximum native stack in bytes. Default: 1 MiB.
+    pub max_stack_bytes: Option<usize>,
+
     /// The environment providing time, randomness, and UUIDs.
     /// Default: RealEnvironment.
     pub environment: &'a dyn Environment,
@@ -30,10 +33,11 @@ let config = EvalConfig::default();
 // max_depth: Some(1000)
 // time_limit_ms: Some(5000)       -- 5 seconds
 // memory_limit_bytes: None         -- unlimited
+// max_stack_bytes: Some(1048576)  -- 1 MiB
 // environment: &RealEnvironment
 ```
 
-The defaults are safe for most use cases. The 5-second timeout prevents runaway expressions, and the 1000-depth limit prevents stack overflows from deeply recursive expressions.
+The defaults are safe for most use cases. The 5-second timeout prevents runaway expressions, and the depth and stack limits together prevent stack overflows from deeply recursive expressions.
 
 ## Fields
 
@@ -66,6 +70,21 @@ let config = EvalConfig {
 ```
 
 When exceeded, returns `Error::TimeLimitExceeded` (code `U1001`).
+
+### max_stack_bytes
+
+Maximum native stack, in bytes, that one evaluation may use. Deep nesting or recursion that passes it returns `Error::StackLimitExceeded` (code `U1001`) instead of overflowing the stack, which would abort the process.
+
+Default is 1 MiB: half of the 2 MiB stack Rust gives a spawned thread. How much stack one level of recursion takes depends on the build. An optimized build uses about 750 KiB at the default depth limit of 1000, so there the depth limit comes first. An unoptimized build uses more than ten times as much per level and reaches the stack limit after roughly 30 levels of recursion.
+
+Raise it when the calling thread has a larger stack:
+
+```rust
+let config = EvalConfig {
+    max_stack_bytes: Some(6 * 1024 * 1024),  // main thread, 8 MiB stack
+    ..Default::default()
+};
+```
 
 ### memory_limit_bytes
 
@@ -147,6 +166,7 @@ let config = EvalConfig {
     max_depth: None,
     time_limit_ms: None,
     memory_limit_bytes: None,
+    max_stack_bytes: None,  // only if the thread's stack is large enough
     ..Default::default()
 };
 ```

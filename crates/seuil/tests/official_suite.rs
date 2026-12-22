@@ -241,7 +241,13 @@ fn jsonata_values_equal_unordered(
 
 fn run_single_test(tc: &TestCase, input: &serde_json::Value) -> std::result::Result<(), String> {
     // Build config
-    let mut config = EvalConfig::default();
+    // The suite thread has a large stack and the cases set their own depth
+    // limits, some of which an unoptimized build reaches only past the
+    // default stack limit.
+    let mut config = EvalConfig {
+        max_stack_bytes: None,
+        ..Default::default()
+    };
     if let Some(tl) = tc.timelimit {
         // The limits in the fixtures were tuned for the reference
         // implementation. Where a case expects a result, an unoptimized build

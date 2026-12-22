@@ -106,6 +106,17 @@ pub struct EvalConfig<'a> {
     /// expressions to prevent denial-of-service via memory exhaustion.
     pub memory_limit_bytes: Option<usize>,
 
+    /// Maximum native stack, in bytes, that one evaluation may use.
+    /// Default: `Some(1024 * 1024)`.
+    ///
+    /// Deep nesting or recursion that passes it stops with
+    /// [`Error::StackLimitExceeded`] instead of overflowing the stack, which
+    /// would abort the process. The default is half of the 2 MiB that Rust
+    /// gives a spawned thread; an optimized build uses about 750 KiB of stack
+    /// at the default depth limit. Raise it only if the calling thread has a
+    /// larger stack, and set `None` only for trusted expressions.
+    pub max_stack_bytes: Option<usize>,
+
     /// The environment providing time, randomness, and UUIDs.
     ///
     /// Default: [`RealEnvironment`] (real system time and OS randomness).
@@ -116,12 +127,17 @@ pub struct EvalConfig<'a> {
 // We need a static RealEnvironment for the default.
 static DEFAULT_ENV: RealEnvironment = RealEnvironment::new_const();
 
+/// Half of the 2 MiB stack Rust gives a spawned thread, leaving the rest for
+/// the caller's own frames and for the work between two limit checks.
+const DEFAULT_MAX_STACK_BYTES: usize = 1024 * 1024;
+
 impl Default for EvalConfig<'_> {
     fn default() -> Self {
         Self {
             max_depth: Some(1000),
             time_limit_ms: Some(5000),
             memory_limit_bytes: None,
+            max_stack_bytes: Some(DEFAULT_MAX_STACK_BYTES),
             environment: &DEFAULT_ENV,
         }
     }
@@ -338,7 +354,7 @@ impl Seuil {
 
         let arena = Bump::new();
         let input_val = Value::from_json(&arena, input);
-        let max_depth = config.max_depth.unwrap_or(1000);
+        let max_depth = config.max_depth.unwrap_or(usize::MAX);
         let time_limit_ms = config.time_limit_ms;
 
         let evaluator = Evaluator::new(
@@ -348,7 +364,8 @@ impl Seuil {
             max_depth,
             time_limit_ms,
         )
-        .with_memory_limit(config.memory_limit_bytes);
+        .with_memory_limit(config.memory_limit_bytes)
+        .with_stack_limit(config.max_stack_bytes);
         evaluator.bind_natives();
 
         // Bind $$ to the root input so expressions can reference it
@@ -417,6 +434,7 @@ mod tests {
         assert_eq!(config.max_depth, Some(1000));
         assert_eq!(config.time_limit_ms, Some(5000));
         assert!(config.memory_limit_bytes.is_none());
+        assert_eq!(config.max_stack_bytes, Some(1024 * 1024));
     }
 
     #[test]
