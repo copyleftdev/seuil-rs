@@ -123,15 +123,47 @@ HOFs pass different numbers of arguments depending on the function:
 
 ## Partial Application
 
-JSONata supports partial application -- calling a function with fewer arguments than it expects returns a new function with those arguments bound:
+JSONata supports partial application -- calling a function with `?` in place of one or more arguments returns a new function that takes the missing ones:
 
 ```text
 (
     $add := function($a, $b) { $a + $b };
-    $add5 := $add(5);
+    $add5 := $add(5, ?);
     $map([1, 2, 3], $add5)
 )
 /* Result: [6, 7, 8] */
+```
+
+Placeholders are filled from left to right, and built-in functions can be partially applied too:
+
+```text
+(
+    $first5 := $substring(?, 0, 5);
+    $first5("Hello World")
+)
+/* Result: "Hello" */
+```
+
+## Function Composition
+
+Chaining two functions with `~>` produces a new function that applies the left one, then the right one:
+
+```text
+(
+    $uppertrim := $trim ~> $uppercase;
+    $uppertrim("   Hello    World   ")
+)
+/* Result: "HELLO WORLD" */
+```
+
+Partial application and composition combine:
+
+```text
+(
+    $domain := $substringAfter(?, "@") ~> $substringBefore(?, ".");
+    $domain("john@example.com")
+)
+/* Result: "example" */
 ```
 
 ## Lambdas in Data Structures

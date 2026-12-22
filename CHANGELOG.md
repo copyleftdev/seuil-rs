@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - Unreleased
 
 ### Added
 
@@ -13,9 +13,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arbitrary-precision JSON numbers. Numeric functions also accept decimal strings
   and return strings when given string operands (issue #1).
 - Precision regression tests and CI coverage with the feature enabled and disabled.
+- Partial application with `?` placeholders, for lambdas and built-in
+  functions: `$add(?, 2)`, `$substring(?, 0, ?)`. Errors `T1007` and `T1008`
+  report an attempt to partially apply a non-function.
+- A regex can be applied with `~>`: `name ~> /hat/i` gives the first match, or
+  nothing.
+- `Evaluator::with_memory_limit`.
 
 ### Fixed
 
+- `EvalConfig::memory_limit_bytes` was ignored. It is now enforced and returns
+  `Error::MemoryLimitExceeded`.
+- Chaining two functions (`$trim ~> $uppercase`) through the `Seuil` API called
+  the right function with the left one as its argument instead of composing
+  them.
 - Every evaluation leaked heap memory: object tables and keys, native function
   names, and the AST copies held by lambdas, regexes and transformers were never
   freed, because the arena does not run destructors. No `Value` variant owns
@@ -30,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Evaluator::new` takes the chain AST as `Option<&Ast>`, and
   `Evaluator::evaluate` requires the AST to outlive the arena borrow.
 - `indexmap` is no longer a dependency.
+- `Value` has a new `Partial` variant, and `Error` has two new variants.
 
 ## [0.1.0] - 2026-04-04
 

@@ -48,7 +48,20 @@ const CASES: &[(&str, bool, bool)] = &[
         true,
         true,
     ),
+    // Functions as values: composition, partial application
+    ("($f := $trim ~> $uppercase; $f(' a '))", false, true),
+    (
+        "($add := function($a, $b) { $a + $b }; $map([1, 2, 3], $add(?, 1)))",
+        false,
+        true,
+    ),
+    (
+        "($firstn := $substring(?, 0, ?); $firstn(?, 5)('Hello World'))",
+        false,
+        true,
+    ),
     // Regexes
+    ("'abcabc' ~> /b(c)/", false, true),
     ("$match('abcabc', /b(c)/)", false, true),
     (
         "$replace('abcabc', /b/, function($m) { $m.match & 'x' })",

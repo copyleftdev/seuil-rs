@@ -69,7 +69,9 @@ When exceeded, returns `Error::TimeLimitExceeded` (code `U1001`).
 
 ### memory_limit_bytes
 
-Maximum memory usage in bytes. This is checked periodically during evaluation.
+Maximum memory, in bytes, for the values of one evaluation: the converted input, the bindings and everything the expression builds. The limit is checked at every evaluation step, so a single step can overshoot it before the evaluation stops.
+
+When exceeded, returns `Error::MemoryLimitExceeded` (code `U1002`).
 
 Default is `None` (unlimited). Set this if you are evaluating untrusted expressions.
 

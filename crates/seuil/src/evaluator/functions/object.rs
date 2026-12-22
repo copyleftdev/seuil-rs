@@ -312,7 +312,10 @@ pub fn fn_type<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result
         Value::String(..) => "string",
         Value::Array(..) | Value::Range(..) => "array",
         Value::Object(..) => "object",
-        Value::Lambda { .. } | Value::NativeFn { .. } | Value::Transformer { .. } => "function",
+        Value::Lambda { .. }
+        | Value::NativeFn { .. }
+        | Value::Transformer { .. }
+        | Value::Partial { .. } => "function",
         Value::Regex(..) => "string", // JSONata treats regex as string type
     };
 

@@ -112,6 +112,8 @@ pub enum Error {
     T1003NonStringKey(Span, String),
     T1005InvokedNonFunctionSuggest(Span, String),
     T1006InvokedNonFunction(Span),
+    T1007PartialApplyNonFunctionSuggest(Span, String),
+    T1008PartialApplyNonFunction(Span),
     T2001LeftSideNotNumber(Span, String),
     T2002RightSideNotNumber(Span, String),
     T2003LeftSideNotInteger(Span),
@@ -198,6 +200,8 @@ impl Error {
             Error::T1003NonStringKey(..) => "T1003",
             Error::T1005InvokedNonFunctionSuggest(..) => "T1005",
             Error::T1006InvokedNonFunction(..) => "T1006",
+            Error::T1007PartialApplyNonFunctionSuggest(..) => "T1007",
+            Error::T1008PartialApplyNonFunction(..) => "T1008",
             Error::T2001LeftSideNotNumber(..) => "T2001",
             Error::T2002RightSideNotNumber(..) => "T2002",
             Error::T2003LeftSideNotInteger(..) => "T2003",
@@ -234,6 +238,7 @@ impl Error {
             | Error::T2003LeftSideNotInteger(s)
             | Error::T2004RightSideNotInteger(s)
             | Error::T1006InvokedNonFunction(s)
+            | Error::T1008PartialApplyNonFunction(s)
             | Error::T2006RightSideNotFunction(s) => Some(*s),
 
             Error::S0102LexedNumberOutOfRange(s, _)
@@ -266,6 +271,7 @@ impl Error {
             | Error::T0412ArgumentMustBeArrayOfType(s, _, _, _)
             | Error::T1003NonStringKey(s, _)
             | Error::T1005InvokedNonFunctionSuggest(s, _)
+            | Error::T1007PartialApplyNonFunctionSuggest(s, _)
             | Error::T2001LeftSideNotNumber(s, _)
             | Error::T2002RightSideNotNumber(s, _)
             | Error::T2007CompareTypeMismatch(s, _, _)
@@ -466,6 +472,13 @@ impl fmt::Display for Error {
             }
             Error::T1006InvokedNonFunction(_) => {
                 write!(f, "Attempted to invoke a non-function")
+            }
+            Error::T1007PartialApplyNonFunctionSuggest(_, t) => write!(
+                f,
+                "Attempted to partially apply a non-function. Did you mean ${t}?"
+            ),
+            Error::T1008PartialApplyNonFunction(_) => {
+                write!(f, "Attempted to partially apply a non-function")
             }
             Error::T2001LeftSideNotNumber(_, o) => write!(
                 f,

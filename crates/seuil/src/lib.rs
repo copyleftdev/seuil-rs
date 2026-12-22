@@ -99,7 +99,10 @@ pub struct EvalConfig<'a> {
 
     /// Maximum memory usage in bytes. Default: `None` (unlimited).
     ///
-    /// Checked periodically during evaluation. Set this if evaluating untrusted
+    /// Covers the values of one evaluation: the converted input, the bindings
+    /// and everything the expression builds. Checked at every evaluation step,
+    /// so a single step can overshoot the limit before the evaluation stops
+    /// with [`Error::MemoryLimitExceeded`]. Set this if evaluating untrusted
     /// expressions to prevent denial-of-service via memory exhaustion.
     pub memory_limit_bytes: Option<usize>,
 
@@ -200,9 +203,11 @@ impl Seuil {
     /// ```
     pub fn compile(expr: &str) -> Result<Seuil> {
         let ast = parser::parse(expr)?;
+        // `f ~> g` on two functions composes them by calling this helper.
+        let chain_ast = parser::parse("function($f, $g) { function($x) { $g($f($x)) } }")?;
         Ok(Seuil {
             ast,
-            chain_ast: None,
+            chain_ast: Some(chain_ast),
         })
     }
 
@@ -342,7 +347,8 @@ impl Seuil {
             self.chain_ast.as_ref(),
             max_depth,
             time_limit_ms,
-        );
+        )
+        .with_memory_limit(config.memory_limit_bytes);
         evaluator.bind_natives();
 
         // Bind $$ to the root input so expressions can reference it
