@@ -26,8 +26,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an expression can no longer build a value nested so deeply that comparing,
   serializing or returning it overflows the stack.
 
+- `$formatNumber`, `$formatInteger`, `$parseInteger` and `$formatBase`.
+- `$eval`, with errors `D3120` and `D3121`. The evaluated text runs under the
+  limits of the expression that calls it.
+- `$encodeUrl`, `$encodeUrlComponent`, `$decodeUrl` and `$decodeUrlComponent`.
+- Function signatures. Every built-in checks its arguments against its
+  JSONata signature (`T0410`, `T0411`, `T0412`) and takes the context value
+  for an argument its signature allows to be left out, and a lambda can
+  declare one: `function($x)<n:n>{ ... }`. `seuil::signature` holds the
+  parser and the matcher.
+- The parent operator `%`. An expression in which the parent cannot be
+  worked out fails to compile with `S0217`.
+- `Seuil::evaluate_without_input`, and `evaluator::engine::EvalStore`, which
+  owns what `$eval` compiles.
+- `$match` accepts a matcher function, `$number` reads `0x`, `0o` and `0b`
+  literals, and `$reduce` passes the index and the array to a function that
+  takes them.
+
+### Changed
+
+- `Seuil::evaluate_empty` evaluates with no input: the context value is
+  undefined. It was `null`.
+- `$map` and `$filter` give a sequence, as in JSONata: a single result is
+  that value, not an array of one.
+- `$sift` passes the object as the third argument, and gives nothing when it
+  keeps nothing.
+- `Value::NativeFn` has a `signature` field, `Value::Array` holds an `Items`
+  instead of a `Vec`, and `AstKind::Parent` carries a label. `Ast` has
+  `ancestors`, and its `seeking_parent` is a list.
+- 336 more cases of the official test suite pass: 1,603 of 1,605. The harness
+  did not read cases that keep their expression in a separate file, so 25
+  were never run and the total was reported as 1,580.
+
 ### Fixed
 
+- Grouping after an expression that is not a path (`$x{key: value}`) was
+  ignored.
+- The wildcard `*` over an array of arrays skipped the inner items.
+- `[[` and `]]` next to a component in a date picture.
+- A lone `!` and an unfinished expression report `S0204` and `S0207`.
 - Endless or very deep tail recursion overflowed the native stack and aborted
   the process. Tail calls now run in a loop, so `($f := function() { $f() };
   $f())` stops at the time limit with an error.

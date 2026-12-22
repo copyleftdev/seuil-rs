@@ -351,11 +351,12 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
             AstKind::Wildcard => self.evaluate_wildcard(input),
             AstKind::Descendent => self.evaluate_descendants(input),
-            AstKind::Parent => {
-                // Parent (%) access is resolved via the seeking_parent flag
-                // on path steps. As a standalone node, it returns the input.
-                Ok(input)
-            }
+            // The step this `%` refers to bound its context under the label.
+            AstKind::Parent(ref label) => Ok(self
+                .scope
+                .borrow()
+                .lookup(label)
+                .unwrap_or_else(|| self.undefined())),
 
             AstKind::Transform {
                 ref pattern,
@@ -1027,6 +1028,10 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                         if let Some(ref index_var) = step.index {
                             output_tuple
                                 .insert(index_var, Value::number(self.arena, binding_index as f64));
+                        }
+                        // For each `%` that means this step's context.
+                        for label in &step.ancestors {
+                            output_tuple.insert(label, context);
                         }
                     }
                     result.push(output_tuple);

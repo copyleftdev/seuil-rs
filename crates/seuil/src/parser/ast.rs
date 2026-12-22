@@ -172,7 +172,9 @@ pub enum AstKind {
     Block(Vec<Ast>),
     Wildcard,
     Descendent,
-    Parent,
+    /// `%`, with the name under which the ancestor it refers to is bound
+    /// while the path that holds it is evaluated.
+    Parent(String),
     Function {
         name: String,
         proc: Box<Ast>,
@@ -239,8 +241,23 @@ pub struct Ast {
     /// Variable to bind the context of a step to.
     pub focus: Option<String>,
 
-    /// Whether this step seeks the parent context (for % operator).
-    pub seeking_parent: bool,
+    /// The `%` references inside this node that have not yet found the step
+    /// whose context they refer to.
+    pub seeking_parent: Vec<ParentSlot>,
+
+    /// The names of the `%` references that mean the context this step is
+    /// evaluated in. The step binds that context under each of them.
+    pub ancestors: Vec<String>,
+}
+
+/// A `%` reference on its way up the expression, looking for its step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParentSlot {
+    /// The name the ancestor is bound under. It starts with `!`, which no
+    /// variable name can, and is unique to the `%` it comes from.
+    pub label: String,
+    /// How many steps further up the ancestor is.
+    pub level: usize,
 }
 
 impl Default for Ast {
@@ -263,7 +280,8 @@ impl Ast {
             tuple: false,
             index: None,
             focus: None,
-            seeking_parent: false,
+            seeking_parent: Vec::new(),
+            ancestors: Vec::new(),
         }
     }
 }

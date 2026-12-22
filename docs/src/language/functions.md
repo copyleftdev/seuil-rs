@@ -1,6 +1,6 @@
 # Built-in Functions
 
-seuil-rs implements all 47 JSONata built-in functions. Functions are called with the `$` prefix.
+seuil-rs implements 66 JSONata built-in functions. Functions are called with the `$` prefix.
 
 ## String Functions
 
@@ -22,6 +22,11 @@ seuil-rs implements all 47 JSONata built-in functions. Functions are called with
 | `$match` | `$match(str, pattern)` | Regex match, returns match object |
 | `$base64encode` | `$base64encode(str)` | Encode to base64 |
 | `$base64decode` | `$base64decode(str)` | Decode from base64 |
+| `$encodeUrl` | `$encodeUrl(str)` | Percent-encode a whole URL |
+| `$encodeUrlComponent` | `$encodeUrlComponent(str)` | Percent-encode one component of a URL |
+| `$decodeUrl` | `$decodeUrl(str)` | Decode a whole URL |
+| `$decodeUrlComponent` | `$decodeUrlComponent(str)` | Decode one component of a URL |
+| `$eval` | `$eval(expr[, context])` | Compile and evaluate a JSONata expression held in a string |
 
 ### Examples
 
@@ -69,6 +74,10 @@ $match("abc 123", /(\d+)/)           /* {"match": "123", ...} */
 | `$max` | `$max(array)` | Maximum value |
 | `$min` | `$min(array)` | Minimum value |
 | `$average` | `$average(array)` | Arithmetic mean |
+| `$formatNumber` | `$formatNumber(n, picture[, options])` | Format with an XPath picture: `#,##0.00` |
+| `$formatBase` | `$formatBase(n[, radix])` | Format an integer in radix 2 to 36 |
+| `$formatInteger` | `$formatInteger(n, picture)` | Format as digits, words, Roman numerals or letters: `w`, `I`, `a`, `#,##0` |
+| `$parseInteger` | `$parseInteger(str, picture)` | Read back what `$formatInteger` writes |
 
 ### Examples
 
@@ -193,3 +202,24 @@ $toMillis("2024-01-15T10:30:00.000Z") /* 1705312200000 */
 ```
 
 Date/time functions use the injectable `Environment` trait, so they are deterministic when using `MockEnvironment`. See [Deterministic Testing](../api/deterministic.md).
+
+## Function Signatures
+
+Every built-in checks its arguments against its JSONata signature, and a lambda can declare one after its parameter list:
+
+```text
+$add := function($x, $y)<nn:n>{ $x + $y }
+```
+
+`n` is a number, `s` a string, `b` a boolean, `o` an object, `a` an array (`a<n>` an array of numbers), `f` a function, `x` any value and `j` any JSON value. `(ns)` accepts either type, `?` makes a parameter optional, `+` lets it repeat, and `-` takes the context value when the argument is left out, which is why `Account.Name.$uppercase()` works.
+
+A call that does not fit fails with `T0410` (an argument), `T0411` (the context value) or `T0412` (the items of an array). A signature that cannot be read fails at compile time with `S0401` or `S0402`.
+
+## `$eval`
+
+```text
+$eval("[1, 2, 3] ~> $sum()")        /* 6 */
+$eval("name", {"name": "Ada"})     /* "Ada" */
+```
+
+The text is compiled once per evaluation, however often it is evaluated, and runs under the same depth, time, memory and stack limits as the expression that calls it. A text that does not parse fails with `D3120`, and one that fails while running with `D3121`.

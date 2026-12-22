@@ -77,6 +77,12 @@ Runtime evaluation errors:
 | `D3138` | `SingleTooMany` | `$single()` matched multiple elements |
 | `D3139` | `SingleTooFew` | `$single()` matched zero elements |
 | `D3141` | `Assert` | `$assert()` failed |
+| `D3080`-`D3093` | `PictureStringInvalid` | `$formatNumber()` picture is not valid |
+| `D3100` | `D3100RadixOutOfRange` | `$formatBase()` radix outside 2 to 36 |
+| `D3120` | `D3120EvalSyntax` | `$eval()` text does not parse |
+| `D3121` | `D3121EvalFailed` | `$eval()` text failed while running |
+| `D3130` | `D3130FormatNotSupported` | `$formatInteger()` / `$parseInteger()` picture not supported |
+| `D3140` | `D3140MalformedUrl` | URL function given text it cannot encode or decode |
 
 ### Resource Limit Errors (U prefix)
 
@@ -84,6 +90,8 @@ Runtime evaluation errors:
 |------|-------|-------------|
 | `U1001` | `DepthLimitExceeded` | Recursion too deep |
 | `U1001` | `TimeLimitExceeded` | Evaluation took too long |
+| `U1001` | `StackLimitExceeded` | Too much native stack used |
+| `U1001` | `NestingLimitExceeded` | A value nested too deeply |
 | `U1002` | `MemoryLimitExceeded` | Too much memory used |
 
 ## Error Methods

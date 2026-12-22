@@ -135,15 +135,19 @@ assert_eq!(result, serde_json::json!(["A", "B", "C"]));
 
 ## Parent Operator (`%`)
 
-The `%` operator references the parent object of the current context. This is useful in predicates where you need to reference a sibling field.
-
-## Context Variable (`$`)
-
-The `$` variable always refers to the root input document:
+The `%` operator refers to the object that the current context was selected from: the context of the step before. `%.%` is the one before that.
 
 ```text
 orders.items.(name & ' from order ' & %.orderId)
+orders.items[%.status = 'open'].name
+account.orders.items.{ 'item': name, 'order': %.orderId, 'account': %.%.name }
 ```
+
+Which step `%` means is worked out when the expression is compiled. Where it cannot be, because there is no earlier step to be the parent of (`%` on its own, `$.%`), compiling fails with `S0217`.
+
+## Context Variable (`$`)
+
+`$` is the current context value, and `$$` the root input document.
 
 ## Grouping
 

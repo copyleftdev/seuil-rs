@@ -10,7 +10,7 @@ seuil-rs was built at [Zuub](https://zuub.com) to power dental EDI and RPA pipel
 
 ## Key Features
 
-- **80% of the official JSONata test suite** -- 1,267 of 1,580 cases pass, covering operators, path expressions, predicates, lambdas, higher-order functions and most built-in functions. Not supported yet: `$formatInteger`, `$parseInteger`, `$formatNumber`, `$eval`, function signatures, the parent operator and some transforms
+- **The official JSONata test suite** -- 1,603 of 1,605 cases pass. The other two are test files with an unpaired UTF-16 surrogate, which a Rust string cannot hold
 - **Zero `unsafe`** -- `#![forbid(unsafe_code)]` enforced at the crate level. No transmutes, no pointer casts, no undefined behavior.
 - **Zero panics on any input** -- malformed expressions and data return `Err`, never crash
 - **Compile-once, evaluate-many** -- parse a JSONata expression once, then evaluate it against thousands of different JSON inputs with no re-parsing overhead

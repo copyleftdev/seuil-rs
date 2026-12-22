@@ -37,12 +37,12 @@ For exact decimal amounts such as `"100.30"`, see the optional
 
 ## Why seuil?
 
-- **80% of the official JSONata test suite** — 1,267 of 1,580 cases pass, enforced in CI. The other 313 are not supported yet: mostly `$formatInteger`, `$parseInteger`, `$formatNumber`, function signatures, the parent operator and some transforms
+- **The official JSONata test suite** — 1,603 of 1,605 cases pass, enforced in CI. The other two are test files with an unpaired UTF-16 surrogate, which a Rust string cannot hold
 - **Zero `unsafe`** — `#![forbid(unsafe_code)]` enforced at the crate level
 - **Zero panics on any input** — malformed expressions and data return `Err`, never crash
 - **Compile once, evaluate many** — parse the expression once, run it against thousands of inputs
 - **Fast-path JSON input** — `serde_json::Value` converts directly to the arena, bypassing the expression parser
-- **47 built-in functions** — strings, math, arrays, objects, higher-order functions, date/time, regex
+- **66 built-in functions** — strings, math, number formatting, arrays, objects, higher-order functions, date/time, regex, URLs, `$eval`
 - **Arena allocation** — all values in a [bumpalo](https://crates.io/crates/bumpalo) arena for cache-friendly, zero-fragmentation evaluation
 - **Deterministic simulation testing** — injectable `Environment` trait for fully reproducible evaluation
 
@@ -176,9 +176,9 @@ let config = EvalConfig::with_environment(&env);
 | Feature | seuil | jsonata-rs (Stedi) | jsonpath-rust | jmespath |
 |---|---|---|---|---|
 | Language | JSONata | JSONata | JSONPath | JMESPath |
-| Official test suite | 80% (1,267 of 1,580) | ~68% (self-described "incomplete") | N/A | N/A |
+| Official test suite | 1,603 of 1,605 | ~68% (self-described "incomplete") | N/A | N/A |
 | Unsafe code | `forbid(unsafe_code)` | 4 blocks (incl. UB) | Uses unsafe | No unsafe |
-| Functions | 47 built-in | ~35 (14+ missing) | None | 50+ |
+| Functions | 66 built-in | ~35 (14+ missing) | None | 50+ |
 | Higher-order functions | Full ($map, $filter, $reduce) | Stubs for some | No | Limited |
 | Expression compilation | Compile once, eval many | Per-evaluation parse | Per-evaluation | Compile + eval |
 | Deterministic testing | MockEnvironment | None | None | None |
@@ -189,7 +189,7 @@ let config = EvalConfig::with_environment(&env);
 
 seuil is tested beyond typical crate standards:
 
-- **Official test suite**: 1,267 of 1,580 JSONata test cases pass, and CI fails if any of them stops passing. The 313 not yet supported sit in `tests/testsuite/skip/`
+- **Official test suite**: 1,603 of 1,605 JSONata test cases pass, and CI fails if any of them stops passing. The two that cannot be loaded sit in `tests/testsuite/skip/`
 - **VOPR campaigns**: 10,000+ seed verification with zero panics
 - **Chaos testing**: 9 fault injection categories — truncation, deep nesting, huge arrays, Unicode stress, type confusion, malformed input, resource exhaustion
 - **Property-based testing**: ~14,000 generated cases via proptest
@@ -223,7 +223,7 @@ Expression String ──→ Parser (Pratt) ──→ AST ──→ Evaluator ─
                                           │  bumpalo Arena       │
                                           │  (all values here)   │
                                           │  ScopeStack          │
-                                          │  47 native functions │
+                                          │  66 native functions │
                                           │  Environment trait   │
                                           └─────────────────────┘
 ```
@@ -232,7 +232,7 @@ Expression String ──→ Parser (Pratt) ──→ AST ──→ Evaluator ─
 - **Evaluator**: Recursive AST walker with tail-call optimization trampoline
 - **Values**: Arena-allocated via bumpalo — zero per-value heap allocation, cache-friendly layout
 - **Scope**: Stack-based variable scoping with lambda capture snapshots (no `Rc<RefCell>`)
-- **Functions**: 47 built-in functions with higher-order function callback wiring
+- **Functions**: 66 built-in functions with higher-order function callback wiring
 
 ## Minimum Supported Rust Version
 

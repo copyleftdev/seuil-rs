@@ -71,6 +71,7 @@ pub enum Error {
     S0214ExpectedVarRight(Span, String),
     S0215BindingAfterPredicates(Span),
     S0216BindingAfterSort(Span),
+    S0217CannotDeriveParent(Span),
     S0301EmptyRegex(Span),
     S0302UnterminatedRegex(Span),
     S0401TypeParameterNotAllowed(Span),
@@ -195,6 +196,7 @@ impl Error {
             Error::S0214ExpectedVarRight(..) => "S0214",
             Error::S0215BindingAfterPredicates(..) => "S0215",
             Error::S0216BindingAfterSort(..) => "S0216",
+            Error::S0217CannotDeriveParent(..) => "S0217",
             Error::S0301EmptyRegex(..) => "S0301",
             Error::S0302UnterminatedRegex(..) => "S0302",
             Error::S0401TypeParameterNotAllowed(..) => "S0401",
@@ -276,6 +278,7 @@ impl Error {
             | Error::S0216BindingAfterSort(s)
             | Error::S0301EmptyRegex(s)
             | Error::S0302UnterminatedRegex(s)
+            | Error::S0217CannotDeriveParent(s)
             | Error::D3120EvalSyntax(s, _)
             | Error::D3121EvalFailed(s, _)
             | Error::D3140MalformedUrl(s, _, _)
@@ -416,6 +419,10 @@ impl fmt::Display for Error {
             Error::S0301EmptyRegex(_) => {
                 write!(f, "Empty regular expressions are not allowed")
             }
+            Error::S0217CannotDeriveParent(_) => write!(
+                f,
+                "The object that the parent operator `%` refers to cannot be derived from the expression"
+            ),
             Error::S0401TypeParameterNotAllowed(_) => write!(
                 f,
                 "Type parameters can only be applied to functions and arrays"

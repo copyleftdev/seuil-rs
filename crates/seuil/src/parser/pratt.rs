@@ -56,7 +56,7 @@ impl Symbol for Token {
             )),
             TokenKind::Asterisk => Ok(Ast::new(AstKind::Wildcard, self.span)),
             TokenKind::Descendent => Ok(Ast::new(AstKind::Descendent, self.span)),
-            TokenKind::PercentSign => Ok(Ast::new(AstKind::Parent, self.span)),
+            TokenKind::PercentSign => Ok(Ast::new(AstKind::Parent(String::new()), self.span)),
 
             // Block expression
             TokenKind::LeftParen => {
