@@ -29,7 +29,7 @@ pub struct Evaluator<'a, 'env> {
     arena: &'a Bump,
     env: &'env dyn Environment,
     scratch: EvalScratch<'a>,
-    chain_ast: Option<Ast>,
+    chain_ast: Option<&'a Ast>,
     depth: std::cell::Cell<usize>,
     max_depth: usize,
     time_limit_ms: Option<u64>,
@@ -41,7 +41,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     pub fn new(
         arena: &'a Bump,
         env: &'env dyn Environment,
-        chain_ast: Option<Ast>,
+        chain_ast: Option<&'a Ast>,
         max_depth: usize,
         time_limit_ms: Option<u64>,
     ) -> Self {
@@ -107,7 +107,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     // Top-level evaluate
     // -----------------------------------------------------------------------
 
-    pub fn evaluate(&self, node: &Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
+    pub fn evaluate(&self, node: &'a Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         self.depth.set(self.depth.get() + 1);
         self.check_limits(node.span)?;
 
@@ -153,7 +153,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         )
     }
 
-    fn evaluate_inner(&self, node: &Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
+    fn evaluate_inner(&self, node: &'a Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         match node.kind {
             AstKind::Null => Ok(Value::null(self.arena)),
             AstKind::Bool(b) => Ok(self.val_bool(b)),
@@ -161,7 +161,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             AstKind::Number(n) => Ok(Value::number(self.arena, n)),
             #[cfg(feature = "bigdecimal")]
             AstKind::Decimal(ref n) => Ok(Value::decimal(self.arena, crate::decimal::parse(n)?)),
-            AstKind::Regex(ref r) => Ok(self.arena.alloc(Value::Regex(r.clone()))),
+            AstKind::Regex(ref r) => Ok(self.arena.alloc(Value::Regex(r))),
 
             AstKind::Block(ref exprs) => self.evaluate_block(exprs, input),
             AstKind::Var(ref name) => self.evaluate_var(name, input),
@@ -181,10 +181,9 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             AstKind::Path(ref steps) => self.evaluate_path(node, steps, input),
 
             AstKind::Lambda { .. } => {
-                let boxed = bumpalo::boxed::Box::new_in(node.clone(), self.arena);
                 let captures = self.scope.borrow().capture(self.arena);
                 Ok(self.arena.alloc(Value::Lambda {
-                    ast: boxed,
+                    ast: node,
                     input,
                     captures,
                 }))
@@ -210,9 +209,9 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 ref update,
                 ref delete,
             } => Ok(self.arena.alloc(Value::Transformer {
-                pattern: pattern.clone(),
-                update: update.clone(),
-                delete: delete.clone(),
+                pattern,
+                update,
+                delete: delete.as_deref(),
             })),
 
             AstKind::Empty => Ok(self.undefined()),
@@ -233,7 +232,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     // Block
     // -----------------------------------------------------------------------
 
-    fn evaluate_block(&self, exprs: &[Ast], input: &'a Value<'a>) -> Result<&'a Value<'a>> {
+    fn evaluate_block(&self, exprs: &'a [Ast], input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         if exprs.is_empty() {
             return Ok(self.undefined());
         }
@@ -271,9 +270,9 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
     fn evaluate_ternary(
         &self,
-        cond: &Ast,
-        truthy: &Ast,
-        falsy: Option<&Ast>,
+        cond: &'a Ast,
+        truthy: &'a Ast,
+        falsy: Option<&'a Ast>,
         input: &'a Value<'a>,
     ) -> Result<&'a Value<'a>> {
         let c = self.evaluate(cond, input)?;
@@ -292,8 +291,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
     fn evaluate_unary(
         &self,
-        node: &Ast,
-        op: &UnaryOp,
+        node: &'a Ast,
+        op: &'a UnaryOp,
         input: &'a Value<'a>,
     ) -> Result<&'a Value<'a>> {
         match op {
@@ -343,10 +342,10 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
     fn evaluate_binary(
         &self,
-        node: &Ast,
+        node: &'a Ast,
         op: &BinaryOp,
-        lhs_ast: &Ast,
-        rhs_ast: &Ast,
+        lhs_ast: &'a Ast,
+        rhs_ast: &'a Ast,
         input: &'a Value<'a>,
     ) -> Result<&'a Value<'a>> {
         // Bind (:=) is special: lhs is a var name, not evaluated
@@ -578,7 +577,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     }
                     if lhs.is_function() {
                         // Function chaining
-                        if let Some(ref chain_ast) = self.chain_ast.clone() {
+                        if let Some(chain_ast) = self.chain_ast {
                             let chain = self.evaluate(chain_ast, self.undefined())?;
                             self.apply_function(lhs_ast.span, self.undefined(), chain, &[lhs, rhs])
                         } else {
@@ -594,8 +593,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             BinaryOp::Map | BinaryOp::FocusBind | BinaryOp::IndexBind | BinaryOp::Predicate => {
                 // These are processed during AST post-processing into Path nodes.
                 // If they appear here, treat as path with two steps.
-                let steps = vec![lhs_ast.clone(), rhs_ast.clone()];
-                self.evaluate_path(node, &steps, input)
+                let steps = [lhs_ast, rhs_ast];
+                self.evaluate_path_steps(node, steps.len(), |i| steps[i], input)
             }
 
             BinaryOp::Bind => {
@@ -611,16 +610,30 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
     fn evaluate_path(
         &self,
-        node: &Ast,
-        steps: &[Ast],
+        node: &'a Ast,
+        steps: &'a [Ast],
         input: &'a Value<'a>,
     ) -> Result<&'a Value<'a>> {
-        if steps.is_empty() {
+        self.evaluate_path_steps(node, steps.len(), |i| &steps[i], input)
+    }
+
+    /// Evaluate a path whose `step_count` steps are fetched through `step_at`.
+    ///
+    /// Steps are borrowed from the compiled expression, never copied, so a
+    /// lambda created inside a step can keep a reference to its own AST.
+    fn evaluate_path_steps(
+        &self,
+        node: &'a Ast,
+        step_count: usize,
+        step_at: impl Fn(usize) -> &'a Ast,
+        input: &'a Value<'a>,
+    ) -> Result<&'a Value<'a>> {
+        if step_count == 0 {
             return Ok(self.undefined());
         }
 
         let mut input: &'a Value<'a> =
-            if input.is_array() && !matches!(steps[0].kind, AstKind::Var(..)) {
+            if input.is_array() && !matches!(step_at(0).kind, AstKind::Var(..)) {
                 input
             } else {
                 Value::wrap_in_array(self.arena, input, ArrayFlags::SEQUENCE)
@@ -630,7 +643,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         let mut is_tuple_stream = false;
         let mut tuple_bindings: &'a Value<'a> = self.undefined();
 
-        for (step_index, step) in steps.iter().enumerate() {
+        for step_index in 0..step_count {
+            let step = step_at(step_index);
             if step.tuple {
                 is_tuple_stream = true;
             }
@@ -640,7 +654,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             } else if is_tuple_stream {
                 tuple_bindings = self.evaluate_tuple_step(step, input, tuple_bindings)?;
             } else {
-                result = self.evaluate_step(step, input, step_index == steps.len() - 1)?;
+                result = self.evaluate_step(step, input, step_index == step_count - 1)?;
             }
 
             if !is_tuple_stream
@@ -706,7 +720,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
     fn evaluate_step(
         &self,
-        step: &Ast,
+        step: &'a Ast,
         input: &'a Value<'a>,
         last_step: bool,
     ) -> Result<&'a Value<'a>> {
@@ -787,7 +801,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
     fn evaluate_tuple_step(
         &self,
-        step: &Ast,
+        step: &'a Ast,
         input: &'a Value<'a>,
         tuple_bindings: &'a Value<'a>,
     ) -> Result<&'a Value<'a>> {
@@ -836,7 +850,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             self.scope.borrow_mut().push_scope();
             if tuple.is_object() {
                 for (key, value) in tuple.entries() {
-                    let k = BumpString::from_str_in(key.as_str(), self.arena);
+                    let k = BumpString::from_str_in(key, self.arena);
                     self.scope.borrow_mut().bind(k.into_bump_str(), value);
                 }
             }
@@ -854,13 +868,13 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     let output_tuple = Value::object(self.arena);
                     if tuple.is_object() {
                         for (key, value) in tuple.entries() {
-                            output_tuple.insert(key.as_str(), value);
+                            output_tuple.insert(key, value);
                         }
                     }
                     if binding_sequence.has_flags(ArrayFlags::TUPLE_STREAM) {
                         if binding.is_object() {
                             for (key, value) in binding.entries() {
-                                output_tuple.insert(key.as_str(), value);
+                                output_tuple.insert(key, value);
                             }
                         }
                     } else {
@@ -895,7 +909,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     fn evaluate_sort(
         &self,
         span: Span,
-        sort_terms: &SortTerms,
+        sort_terms: &'a SortTerms,
         input: &'a Value<'a>,
     ) -> Result<&'a Value<'a>> {
         if input.is_undefined() {
@@ -928,7 +942,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     self.scope.borrow_mut().push_scope();
                     if item.is_object() {
                         for (k, v) in item.entries() {
-                            let key = BumpString::from_str_in(k.as_str(), self.arena);
+                            let key = BumpString::from_str_in(k, self.arena);
                             self.scope.borrow_mut().bind(key.into_bump_str(), v);
                         }
                     }
@@ -1017,7 +1031,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     // Stages (filter / index)
     // -----------------------------------------------------------------------
 
-    fn evaluate_stages(&self, stages: &[Ast], input: &'a Value<'a>) -> Result<&'a Value<'a>> {
+    fn evaluate_stages(&self, stages: &'a [Ast], input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         let mut result = input;
         for stage in stages {
             match stage.kind {
@@ -1035,7 +1049,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                             let new_tuple = if tuple.is_object() {
                                 let nt = Value::object_with_capacity(self.arena, 8);
                                 for (key, value) in tuple.entries() {
-                                    nt.insert(key.as_str(), value);
+                                    nt.insert(key, value);
                                 }
                                 nt
                             } else {
@@ -1063,7 +1077,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     // Filter
     // -----------------------------------------------------------------------
 
-    fn evaluate_filter(&self, predicate: &Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
+    fn evaluate_filter(&self, predicate: &'a Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         let flags = if input.has_flags(ArrayFlags::TUPLE_STREAM) {
             ArrayFlags::SEQUENCE | ArrayFlags::TUPLE_STREAM
         } else {
@@ -1099,7 +1113,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                         self.scope.borrow_mut().push_scope();
                         if item.is_object() {
                             for (key, value) in item.entries() {
-                                let k = BumpString::from_str_in(key.as_str(), self.arena);
+                                let k = BumpString::from_str_in(key, self.arena);
                                 self.scope.borrow_mut().bind(k.into_bump_str(), value);
                             }
                         }
@@ -1139,7 +1153,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     fn evaluate_group_expression(
         &self,
         span: Span,
-        object: &[(Ast, Ast)],
+        object: &'a [(Ast, Ast)],
         input: &'a Value<'a>,
     ) -> Result<&'a Value<'a>> {
         let is_tuple_stream = input.has_flags(ArrayFlags::TUPLE_STREAM);
@@ -1200,7 +1214,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     fn evaluate_group_expression_tuple(
         &self,
         span: Span,
-        object: &[(Ast, Ast)],
+        object: &'a [(Ast, Ast)],
         input: &'a Value<'a>,
     ) -> Result<&'a Value<'a>> {
         // Each item in input is a tuple object with "@", "$e", "$c", etc.
@@ -1221,7 +1235,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             let context = if item.is_object() {
                 self.scope.borrow_mut().push_scope();
                 for (key, value) in item.entries() {
-                    let k = BumpString::from_str_in(key.as_str(), self.arena);
+                    let k = BumpString::from_str_in(key, self.arena);
                     self.scope.borrow_mut().bind(k.into_bump_str(), value);
                 }
                 item.get_entry("@").unwrap_or_else(|| self.undefined())
@@ -1274,7 +1288,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             for tuple in &group.tuples {
                 if tuple.is_object() {
                     for (key, _) in tuple.entries() {
-                        if key.as_str() != "@" && !binding_keys.iter().any(|k| k == key.as_str()) {
+                        if key != "@" && !binding_keys.iter().any(|k| k == key) {
                             binding_keys.push(key.to_string());
                         }
                     }
@@ -1314,8 +1328,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             // Push bindings from the reduce tuple into scope
             self.scope.borrow_mut().push_scope();
             for (key, value) in reduce_tuple.entries() {
-                if key.as_str() != "@" {
-                    let k = BumpString::from_str_in(key.as_str(), self.arena);
+                if key != "@" {
+                    let k = BumpString::from_str_in(key, self.arena);
                     self.scope.borrow_mut().bind(k.into_bump_str(), value);
                 }
             }
@@ -1404,8 +1418,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     fn evaluate_function(
         &self,
         input: &'a Value<'a>,
-        proc_ast: &Ast,
-        args: &[Ast],
+        proc_ast: &'a Ast,
+        args: &'a [Ast],
         _is_partial: bool,
         context: Option<&'a Value<'a>>,
     ) -> Result<&'a Value<'a>> {
@@ -1444,7 +1458,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
     fn trampoline(&self, mut result: &'a Value<'a>, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         while let Value::Lambda {
-            ref ast,
+            ast,
             input: lambda_input,
             ref captures,
             ..
@@ -1492,7 +1506,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     ) -> Result<&'a Value<'a>> {
         match proc {
             Value::Lambda {
-                ref ast,
+                ast,
                 input: lambda_input,
                 ref captures,
                 ..
@@ -1526,12 +1540,10 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     Err(Error::T1006InvokedNonFunction(span))
                 }
             }
-            Value::NativeFn {
-                ref name, ref func, ..
-            } => {
+            Value::NativeFn { name, ref func, .. } => {
                 // Handle environment-dependent functions that need access to
                 // self.env, which is not available in FnContext.
-                match name.as_str() {
+                match *name {
                     "now" => {
                         // $now(picture?, timezone?)
                         if args.is_empty() {
@@ -1580,12 +1592,12 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 func(context, args)
             }
             Value::Transformer {
-                ref pattern,
-                ref update,
-                ref delete,
+                pattern,
+                update,
+                delete,
             } => {
                 let input = args.first().copied().unwrap_or_else(|| self.undefined());
-                self.apply_transformer(input, pattern, update, delete)
+                self.apply_transformer(input, pattern, update, *delete)
             }
             _ => Err(Error::T1006InvokedNonFunction(span)),
         }
@@ -1598,9 +1610,9 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     fn apply_transformer(
         &self,
         input: &'a Value<'a>,
-        pattern_ast: &Ast,
-        update_ast: &Ast,
-        delete_ast: &Option<Box<Ast>>,
+        pattern_ast: &'a Ast,
+        update_ast: &'a Ast,
+        delete_ast: Option<&'a Ast>,
     ) -> Result<&'a Value<'a>> {
         if input.is_undefined() {
             return Ok(self.undefined());
@@ -1646,7 +1658,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 update_val = Some(update);
             }
 
-            if let Some(ref del_ast) = delete_ast {
+            if let Some(del_ast) = delete_ast {
                 let deletions = self.evaluate(del_ast, m)?;
                 if !deletions.is_undefined() {
                     let deletions =
@@ -1690,12 +1702,12 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 for (k, v) in node.entries() {
                     // Recurse into child values
                     let new_v = self.transform_walk(v, updates);
-                    new_obj.insert(k.as_str(), new_v);
+                    new_obj.insert(k, new_v);
                 }
                 // Apply update fields
                 if let Some(upd) = update_val {
                     for (k, v) in upd.entries() {
-                        new_obj.insert(k.as_str(), v);
+                        new_obj.insert(k, v);
                     }
                 }
                 // Apply deletions
@@ -1714,7 +1726,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 let new_obj = Value::object_with_capacity(self.arena, map.len());
                 for (k, v) in map.iter() {
                     let new_v = self.transform_walk(v, updates);
-                    new_obj.insert(k.as_str(), new_v);
+                    new_obj.insert(k, new_v);
                 }
                 new_obj
             }
@@ -1865,7 +1877,7 @@ mod tests {
             Value::Object(ref o) => {
                 let mut map = serde_json::Map::new();
                 for (k, v) in o.iter() {
-                    map.insert(k.as_str().to_string(), value_to_json(v));
+                    map.insert(k.to_string(), value_to_json(v));
                 }
                 serde_json::Value::Object(map)
             }

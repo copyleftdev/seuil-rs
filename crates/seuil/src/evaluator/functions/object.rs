@@ -25,7 +25,7 @@ pub fn fn_keys<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result
     if obj.is_array() && obj.members().all(|m| m.is_object()) {
         for sub_obj in obj.members() {
             for (key, _) in sub_obj.entries() {
-                if !keys.iter().any(|k: &String| k == key.as_str()) {
+                if !keys.iter().any(|k: &String| k == key) {
                     keys.push(key.to_string());
                 }
             }
@@ -190,7 +190,7 @@ pub fn fn_sift<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result
     let arity = if func.is_function() { func.arity() } else { 2 };
 
     for (key, value) in obj.entries() {
-        let key_val = Value::string(context.arena, key.as_str());
+        let key_val = Value::string(context.arena, key);
         let call_args: &[&'a Value<'a>] = match arity {
             0 => &[],
             1 => &[value],
@@ -198,7 +198,7 @@ pub fn fn_sift<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result
         };
         let include = (context.apply_fn)(span, context.input, func, call_args)?;
         if include.is_truthy() {
-            result.insert(key.as_str(), value);
+            result.insert(key, value);
         }
     }
 
@@ -231,7 +231,7 @@ pub fn fn_each<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result
     let arity = if func.is_function() { func.arity() } else { 2 };
 
     for (key, value) in obj.entries() {
-        let key_val = Value::string(context.arena, key.as_str());
+        let key_val = Value::string(context.arena, key);
         let call_args: &[&'a Value<'a>] = match arity {
             0 => &[],
             1 => &[value],

@@ -51,8 +51,7 @@ seuil-rs keeps its dependency tree lean:
 | `base64` | Base64 encoding/decoding (`$base64encode`, `$base64decode`) |
 | `rand` | Random number generation (`$random`) |
 | `uuid` | UUID generation (`$uuid`) |
-| `hashbrown` | Fast hash maps for object representation |
-| `indexmap` | Insertion-ordered maps for JSON object output |
+| `hashbrown` | Arena-backed hash index for objects with many keys |
 
 ## Verify Installation
 

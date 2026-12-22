@@ -339,7 +339,7 @@ impl Seuil {
         let evaluator = Evaluator::new(
             &arena,
             config.environment,
-            self.chain_ast.clone(),
+            self.chain_ast.as_ref(),
             max_depth,
             time_limit_ms,
         );
@@ -381,7 +381,7 @@ fn value_to_json(val: &evaluator::value::Value<'_>) -> serde_json::Value {
         Value::Object(ref o) => {
             let mut map = serde_json::Map::new();
             for (k, v) in o.iter() {
-                map.insert(k.as_str().to_string(), value_to_json(v));
+                map.insert(k.to_string(), value_to_json(v));
             }
             serde_json::Value::Object(map)
         }

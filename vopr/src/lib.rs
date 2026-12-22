@@ -381,7 +381,7 @@ fn evaluate_with_limits(
     let env = MockEnvironment::new(seed);
 
     let chain_ast = parser::parse("function($f, $g) { function($x){ $g($f($x)) } }").ok();
-    let evaluator = Evaluator::new(&arena, &env, chain_ast, 50, Some(500));
+    let evaluator = Evaluator::new(&arena, &env, chain_ast.as_ref(), 50, Some(500));
 
     let input = Value::from_json(&arena, json_input);
     evaluator.bind_natives();

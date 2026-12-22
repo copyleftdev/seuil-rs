@@ -361,7 +361,7 @@ pub fn fn_contains<'a>(
 
     let s = str_value.as_str();
     let result = match token {
-        Value::Regex(ref regex_literal) => regex_literal.get_regex().find(&s).is_some(),
+        Value::Regex(regex_literal) => regex_literal.get_regex().find(&s).is_some(),
         Value::String(_) => {
             let tok = token.as_str();
             s.contains(&*tok)
@@ -413,7 +413,7 @@ pub fn fn_split<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resul
 
     let substrings: Vec<String> = if sep_is_regex {
         let regex = match separator {
-            Value::Regex(ref rl) => rl.get_regex(),
+            Value::Regex(rl) => rl.get_regex(),
             _ => unreachable!(),
         };
         let mut results = Vec::new();
@@ -561,7 +561,7 @@ pub fn fn_replace<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Res
 
     // Regex pattern
     let regex = match pattern {
-        Value::Regex(ref rl) => rl.get_regex(),
+        Value::Regex(rl) => rl.get_regex(),
         _ => bad_arg!(context, 2),
     };
 
@@ -660,7 +660,7 @@ pub fn fn_match<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resul
     };
 
     let regex = match pattern {
-        Value::Regex(ref rl) => rl.get_regex(),
+        Value::Regex(rl) => rl.get_regex(),
         _ => return Err(Error::D3010EmptyPattern(Span::at(context.char_index))),
     };
 

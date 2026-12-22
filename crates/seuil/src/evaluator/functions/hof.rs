@@ -233,7 +233,7 @@ mod tests {
         let c = ctx(&arena);
         let undef = Value::undefined(&arena);
         let func: &Value = arena.alloc(Value::NativeFn {
-            name: "dummy".to_string(),
+            name: "dummy",
             arity: 1,
             func: |_ctx, _args| Ok(Value::undefined(_ctx.arena)),
         });
@@ -247,7 +247,7 @@ mod tests {
         let c = ctx(&arena);
         let undef = Value::undefined(&arena);
         let func: &Value = arena.alloc(Value::NativeFn {
-            name: "dummy".to_string(),
+            name: "dummy",
             arity: 1,
             func: |_ctx, _args| Ok(Value::undefined(_ctx.arena)),
         });
@@ -261,7 +261,7 @@ mod tests {
         let c = ctx(&arena);
         let undef = Value::undefined(&arena);
         let func: &Value = arena.alloc(Value::NativeFn {
-            name: "dummy".to_string(),
+            name: "dummy",
             arity: 2,
             func: |_ctx, _args| Ok(Value::undefined(_ctx.arena)),
         });

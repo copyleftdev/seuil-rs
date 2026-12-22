@@ -34,7 +34,7 @@ fn eval_safe(
     let env = MockEnvironment::new(0xCA05_CA05);
 
     let chain_ast = parser::parse("function($f, $g) { function($x){ $g($f($x)) } }").ok();
-    let evaluator = Evaluator::new(&arena, &env, chain_ast, max_depth, time_limit_ms);
+    let evaluator = Evaluator::new(&arena, &env, chain_ast.as_ref(), max_depth, time_limit_ms);
 
     let input = Value::from_json(&arena, json_input);
     evaluator.bind_natives();

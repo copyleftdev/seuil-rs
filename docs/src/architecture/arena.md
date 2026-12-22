@@ -67,10 +67,7 @@ pub enum Value<'arena> {
     Number(f64),
     String(bumpalo::collections::String<'arena>),
     Array(bumpalo::collections::Vec<'arena, &'arena Value<'arena>>),
-    Object(IndexMap<
-        bumpalo::collections::String<'arena>,
-        &'arena Value<'arena>,
-    >),
+    Object(ObjectMap<'arena>),
     // ... (Lambda, NativeFn, etc.)
 }
 ```
@@ -84,7 +81,17 @@ When converting `serde_json::Value` to arena values, seuil-rs avoids unnecessary
 - **Numbers and booleans** are copied by value (they are `Copy` types)
 - **Strings** are allocated once in the arena via `bumpalo::collections::String`
 - **Arrays** use `bumpalo::collections::Vec` with arena-borrowed element references
-- **Objects** use `IndexMap` with arena-allocated keys and arena-borrowed value references
+- **Objects** use `ObjectMap`, an insertion-ordered map whose entries, key text and hash index all live in the arena
+
+## Nothing Outside the Arena
+
+A bump arena frees its memory in one step and never runs destructors. A value that owned memory on the global heap (a `String`, a `Box`, a standard hash map) would therefore leak that memory on every evaluation. To rule this out, no `Value` variant owns anything outside the arena:
+
+- Text, arrays and objects use arena-backed collections
+- Lambdas, regexes and transformers hold `&'arena` references into the compiled expression, which outlives the evaluation, so the AST is never copied
+- Native functions hold their name as a `&'arena str`
+
+`tests/issue_3.rs` measures the heap before and after repeated evaluations and fails if anything is left behind.
 
 ## Memory Usage
 

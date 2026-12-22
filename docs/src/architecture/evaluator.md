@@ -58,15 +58,15 @@ Value<'arena>
   Number(f64)
   String(BumpString<'arena>)
   Array(BumpVec<&'arena Value<'arena>>)
-  Object(IndexMap<BumpString<'arena>, &'arena Value<'arena>>)
+  Object(ObjectMap<'arena>)
   Range(Range)
-  Lambda { params, body, closure }
-  NativeFn { name, handler }
-  Transformer { pattern, updates, deletes }
-  Regex { pattern, flags }
+  Lambda { ast: &'arena Ast, input, captures }
+  NativeFn { name, arity, func }
+  Transformer { pattern, update, delete }   (all &'arena Ast)
+  Regex(&'arena RegexLiteral)
 ```
 
-All compound values (strings, arrays, objects) are allocated in the bumpalo arena. References between values are arena-borrowed (`&'arena`).
+All compound values (strings, arrays, objects) are allocated in the bumpalo arena. References between values are arena-borrowed (`&'arena`). Function and regex values borrow their AST from the compiled expression, so no value owns memory outside the arena.
 
 ## Function Dispatch
 
