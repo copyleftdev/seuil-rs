@@ -1,6 +1,6 @@
 [package]
 name = "seuil"
-version = "0.1.1"
+version = "0.2.0"
 description = "A complete, safe JSONata implementation in Rust — JSON query, transform, and expression evaluation"
 edition.workspace = true
 license.workspace = true

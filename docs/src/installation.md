@@ -4,7 +4,7 @@
 
 ```toml
 [dependencies]
-seuil = "0.1"
+seuil = "0.2"
 serde_json = "1"  # for JSON input
 ```
 

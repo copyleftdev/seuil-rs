@@ -285,7 +285,10 @@ impl<T: Formatter> Serializer<T> {
                 let pattern = format!("\"{}\"", regex.as_pattern());
                 self.write(pattern.as_bytes());
             }
-            Value::Lambda { .. } | Value::NativeFn { .. } | Value::Transformer { .. } => {
+            Value::Lambda { .. }
+            | Value::NativeFn { .. }
+            | Value::Transformer { .. }
+            | Value::Partial { .. } => {
                 self.write(b"\"\"");
             }
         }

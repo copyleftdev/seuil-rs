@@ -68,6 +68,12 @@ pub enum Value<'a> {
         update: &'a Ast,
         delete: Option<&'a Ast>,
     },
+    /// A function with some of its arguments already supplied, created by
+    /// calling it with `?` placeholders. `None` marks a placeholder.
+    Partial {
+        func: &'a Value<'a>,
+        args: BumpVec<'a, Option<&'a Value<'a>>>,
+    },
 }
 
 /// Type alias for the function-application callback used by HOFs.
@@ -255,7 +261,10 @@ impl<'a> Value<'a> {
     pub fn is_function(&self) -> bool {
         matches!(
             self,
-            Value::Lambda { .. } | Value::NativeFn { .. } | Value::Transformer { .. }
+            Value::Lambda { .. }
+                | Value::NativeFn { .. }
+                | Value::Transformer { .. }
+                | Value::Partial { .. }
         )
     }
 
@@ -448,6 +457,7 @@ impl<'a> Value<'a> {
             }
             Value::NativeFn { arity, .. } => *arity,
             Value::Transformer { .. } => 1,
+            Value::Partial { args, .. } => args.iter().filter(|slot| slot.is_none()).count(),
             _ => panic!("Value::arity called on non-function"),
         }
     }
@@ -493,7 +503,10 @@ impl<'a> Value<'a> {
             },
             Value::Object(ref o) => !o.is_empty(),
             Value::Regex(_) => true,
-            Value::Lambda { .. } | Value::NativeFn { .. } | Value::Transformer { .. } => false,
+            Value::Lambda { .. }
+            | Value::NativeFn { .. }
+            | Value::Transformer { .. }
+            | Value::Partial { .. } => false,
             Value::Range(ref r) => !r.is_empty(),
         }
     }
@@ -539,6 +552,10 @@ impl<'a> Value<'a> {
                 pattern,
                 update,
                 delete: *delete,
+            }),
+            Value::Partial { func, args } => arena.alloc(Value::Partial {
+                func,
+                args: args.clone(),
             }),
             Value::Range(r) => arena.alloc(Value::Range(r.clone())),
             Value::Regex(r) => arena.alloc(Value::Regex(r)),

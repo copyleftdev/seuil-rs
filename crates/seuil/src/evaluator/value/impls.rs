@@ -75,6 +75,7 @@ impl std::fmt::Debug for Value<'_> {
             Value::Lambda { .. } => write!(f, "<lambda>"),
             Value::NativeFn { .. } => write!(f, "<nativefn>"),
             Value::Transformer { .. } => write!(f, "<transformer>"),
+            Value::Partial { .. } => write!(f, "<partial>"),
             Value::Range(r) => write!(f, "<range({},{})>", r.start(), r.end()),
         }
     }
@@ -122,6 +123,7 @@ impl Hash for Value<'_> {
             Value::Lambda { .. } => 0xFFFF_u64.hash(state),
             Value::NativeFn { name, .. } => name.hash(state),
             Value::Transformer { .. } => 0xFFFE_u64.hash(state),
+            Value::Partial { .. } => 0xFFFD_u64.hash(state),
         }
     }
 }

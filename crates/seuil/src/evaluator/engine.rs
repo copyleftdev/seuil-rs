@@ -33,6 +33,7 @@ pub struct Evaluator<'a, 'env> {
     depth: std::cell::Cell<usize>,
     max_depth: usize,
     time_limit_ms: Option<u64>,
+    memory_limit_bytes: Option<usize>,
     start_timestamp: u64,
     scope: std::cell::RefCell<ScopeStack<'a>>,
 }
@@ -55,9 +56,17 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             depth: std::cell::Cell::new(0),
             max_depth,
             time_limit_ms,
+            memory_limit_bytes: None,
             start_timestamp,
             scope: std::cell::RefCell::new(ScopeStack::new()),
         }
+    }
+
+    /// Fail with [`Error::MemoryLimitExceeded`] once the values held in the
+    /// arena take more than `limit_bytes`. `None` means no limit.
+    pub fn with_memory_limit(mut self, limit_bytes: Option<usize>) -> Self {
+        self.memory_limit_bytes = limit_bytes;
+        self
     }
 
     /// Bind all built-in JSONata functions into the evaluator's scope.
@@ -98,6 +107,15 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         if let Some(limit) = self.time_limit_ms {
             if self.env.elapsed_millis(self.start_timestamp) >= limit {
                 return Err(Error::TimeLimitExceeded { limit_ms: limit });
+            }
+        }
+        if let Some(limit) = self.memory_limit_bytes {
+            // Bytes handed out so far: what the arena has reserved, less the
+            // unused tail of its current chunk. Both are O(1) to read.
+            let reserved = self.arena.allocated_bytes();
+            let in_use = reserved.saturating_sub(self.arena.chunk_capacity());
+            if in_use > limit {
+                return Err(Error::MemoryLimitExceeded { limit_bytes: limit });
             }
         }
         Ok(())
@@ -565,14 +583,15 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 if let AstKind::Function {
                     ref proc,
                     ref args,
-                    is_partial,
+                    is_partial: false,
                     ..
                 } = rhs_ast.kind
                 {
-                    self.evaluate_function(input, proc, args, is_partial, Some(lhs))
+                    self.evaluate_function(input, proc, args, false, Some(lhs))
                 } else {
                     let rhs = self.evaluate(rhs_ast, input)?;
-                    if !rhs.is_function() {
+                    // A regex is applicable too: it matches the left side.
+                    if !rhs.is_function() && !matches!(rhs, Value::Regex(_)) {
                         return Err(Error::T2006RightSideNotFunction(rhs_ast.span));
                     }
                     if lhs.is_function() {
@@ -1420,9 +1439,13 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         input: &'a Value<'a>,
         proc_ast: &'a Ast,
         args: &'a [Ast],
-        _is_partial: bool,
+        is_partial: bool,
         context: Option<&'a Value<'a>>,
     ) -> Result<&'a Value<'a>> {
+        if is_partial {
+            return self.evaluate_partial(input, proc_ast, args);
+        }
+
         let evaluated_proc = self.evaluate(proc_ast, input)?;
 
         // Help user if they forgot '$'
@@ -1454,6 +1477,47 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
         // Trampoline for thunks (TCO)
         self.trampoline(result, input)
+    }
+
+    /// Partial application: `$f(?, 2)` yields a function that takes the
+    /// arguments marked `?` and calls `$f` with them filled in.
+    fn evaluate_partial(
+        &self,
+        input: &'a Value<'a>,
+        proc_ast: &'a Ast,
+        args: &'a [Ast],
+    ) -> Result<&'a Value<'a>> {
+        let mut bound = BumpVec::with_capacity_in(args.len(), self.arena);
+        for arg in args {
+            bound.push(match arg.kind {
+                AstKind::PartialArg => None,
+                _ => Some(self.evaluate(arg, input)?),
+            });
+        }
+
+        let func = self.evaluate(proc_ast, input)?;
+        if !func.is_function() {
+            // Help the user who wrote `substring(?, 0)` for `$substring(?, 0)`
+            let name = match proc_ast.kind {
+                AstKind::Name(ref name) => Some(name),
+                AstKind::Path(ref steps) => match steps.first().map(|step| &step.kind) {
+                    Some(AstKind::Name(name)) => Some(name),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(name) = name {
+                if func.is_undefined() && self.scope.borrow().lookup(name).is_some() {
+                    return Err(Error::T1007PartialApplyNonFunctionSuggest(
+                        proc_ast.span,
+                        name.clone(),
+                    ));
+                }
+            }
+            return Err(Error::T1008PartialApplyNonFunction(proc_ast.span));
+        }
+
+        Ok(self.arena.alloc(Value::Partial { func, args: bound }))
     }
 
     fn trampoline(&self, mut result: &'a Value<'a>, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
@@ -1598,6 +1662,44 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             } => {
                 let input = args.first().copied().unwrap_or_else(|| self.undefined());
                 self.apply_transformer(input, pattern, update, *delete)
+            }
+            Value::Regex(regex) => {
+                // A regex applied to a string gives its first match, or
+                // nothing when the string does not match.
+                let Some(Value::String(text)) = args.first().copied() else {
+                    return Ok(self.undefined());
+                };
+                let Some(found) = regex.get_regex().find(text) else {
+                    return Ok(self.undefined());
+                };
+                let groups = Value::array(self.arena, ArrayFlags::empty());
+                for capture in &found.captures {
+                    groups.push(match capture {
+                        Some(range) => Value::string(self.arena, &text[range.start..range.end]),
+                        None => Value::null(self.arena),
+                    });
+                }
+                let result = Value::object(self.arena);
+                result.insert(
+                    "match",
+                    Value::string(self.arena, &text[found.start()..found.end()]),
+                );
+                result.insert("start", Value::number(self.arena, found.start() as f64));
+                result.insert("end", Value::number(self.arena, found.end() as f64));
+                result.insert("groups", groups);
+                Ok(result)
+            }
+            Value::Partial { func, args: bound } => {
+                // Placeholders take the supplied arguments in order; a
+                // placeholder with no argument left is undefined.
+                let mut supplied = args.iter().copied();
+                let full: Vec<&'a Value<'a>> = bound
+                    .iter()
+                    .map(|slot| {
+                        slot.unwrap_or_else(|| supplied.next().unwrap_or_else(|| self.undefined()))
+                    })
+                    .collect();
+                self.apply_function(span, input, func, &full)
             }
             _ => Err(Error::T1006InvokedNonFunction(span)),
         }
@@ -1828,7 +1930,10 @@ fn simple_stringify<'a>(value: &'a Value<'a>, buf: &mut String) {
             buf.push_str(&value.serialize(false));
         }
         Value::Regex(_) => {}
-        Value::Lambda { .. } | Value::NativeFn { .. } | Value::Transformer { .. } => {
+        Value::Lambda { .. }
+        | Value::NativeFn { .. }
+        | Value::Transformer { .. }
+        | Value::Partial { .. } => {
             buf.push_str("");
         }
     }

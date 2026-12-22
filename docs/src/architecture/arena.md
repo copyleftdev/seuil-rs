@@ -101,7 +101,7 @@ Arena allocation trades peak memory for allocation speed. The arena holds all va
 2. Intermediate values are typically small
 3. The arena is freed entirely when evaluation completes
 
-For expressions that create very large intermediate results, the `memory_limit_bytes` field in `EvalConfig` can enforce a cap.
+For expressions that create very large intermediate results, the `memory_limit_bytes` field in `EvalConfig` enforces a cap. Because every value lives in the arena, the evaluator reads the arena's size at each step and stops with `Error::MemoryLimitExceeded` once it passes the limit.
 
 ## Thread Safety
 

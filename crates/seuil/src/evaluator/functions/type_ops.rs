@@ -47,9 +47,10 @@ pub fn fn_boolean<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Res
         },
         Value::Regex(_) => Value::bool_val(context.arena, true),
         Value::Range(ref r) => Value::bool_val(context.arena, !r.is_empty()),
-        Value::Lambda { .. } | Value::NativeFn { .. } | Value::Transformer { .. } => {
-            Value::bool_val(context.arena, false)
-        }
+        Value::Lambda { .. }
+        | Value::NativeFn { .. }
+        | Value::Transformer { .. }
+        | Value::Partial { .. } => Value::bool_val(context.arena, false),
     })
 }
 

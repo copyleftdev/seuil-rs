@@ -37,7 +37,7 @@ For exact decimal amounts such as `"100.30"`, see the optional
 
 ## Why seuil?
 
-- **99.6% JSONata spec compliance** — 1,027 of 1,031 official test cases pass
+- **99.6% JSONata spec compliance** — 1,054 of 1,058 active official test cases pass
 - **Zero `unsafe`** — `#![forbid(unsafe_code)]` enforced at the crate level
 - **Zero panics on any input** — malformed expressions and data return `Err`, never crash
 - **Compile once, evaluate many** — parse the expression once, run it against thousands of inputs
@@ -52,7 +52,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-seuil = "0.1"
+seuil = "0.2"
 serde_json = "1"
 ```
 
@@ -189,7 +189,7 @@ let config = EvalConfig::with_environment(&env);
 
 seuil is tested beyond typical crate standards:
 
-- **Official test suite**: 1,027 of 1,031 active JSONata test cases pass
+- **Official test suite**: 1,054 of 1,058 active JSONata test cases pass
 - **VOPR campaigns**: 10,000+ seed verification with zero panics
 - **Chaos testing**: 9 fault injection categories — truncation, deep nesting, huge arrays, Unicode stress, type confusion, malformed input, resource exhaustion
 - **Property-based testing**: ~14,000 generated cases via proptest
