@@ -134,6 +134,7 @@ pub enum Error {
     TimeLimitExceeded { limit_ms: u64 },
     MemoryLimitExceeded { limit_bytes: usize },
     StackLimitExceeded { limit_bytes: usize },
+    NestingLimitExceeded { limit: usize, span: Option<Span> },
 
     // -----------------------------------------------------------------------
     // Internal errors (should never surface to users)
@@ -219,6 +220,7 @@ impl Error {
             Error::TimeLimitExceeded { .. } => "U1001",
             Error::MemoryLimitExceeded { .. } => "U1002",
             Error::StackLimitExceeded { .. } => "U1001",
+            Error::NestingLimitExceeded { .. } => "U1001",
             Error::UnsupportedNode(..) => "U9999",
             Error::InvalidJsonInput(..) => "U9998",
         }
@@ -286,6 +288,7 @@ impl Error {
             | Error::UnsupportedNode(s, _) => Some(*s),
 
             Error::DepthLimitExceeded { span, .. } => *span,
+            Error::NestingLimitExceeded { span, .. } => *span,
 
             _ => None,
         }
@@ -542,6 +545,10 @@ impl fmt::Display for Error {
                 f,
                 "Memory limit exceeded: exceeded {} byte limit",
                 limit_bytes
+            ),
+            Error::NestingLimitExceeded { limit, .. } => write!(
+                f,
+                "Nesting limit exceeded: a value has more than {limit} levels of arrays and objects"
             ),
             Error::StackLimitExceeded { limit_bytes } => write!(
                 f,

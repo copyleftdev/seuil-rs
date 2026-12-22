@@ -107,3 +107,21 @@ fn a_regex_can_be_applied_to_a_string() -> seuil::Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn a_function_can_return_a_partial_application() -> seuil::Result<()> {
+    // The last expression of a function body is a deferred call when it is a
+    // call. A partial application is not one.
+    assert_eq!(
+        eval(
+            "($add := function($a, $b) { $a + $b }; \
+              $adder := function($n) { $add(?, $n) }; $adder(10)(5))"
+        )?,
+        json!(15.0)
+    );
+    assert_eq!(
+        eval("$map([$count], function($f) { $f(?) })[0]([1, 2])")?,
+        json!(2.0)
+    );
+    Ok(())
+}

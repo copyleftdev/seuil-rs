@@ -46,6 +46,7 @@ pub struct Evaluator<'a, 'env> {
     time_limit_ms: Option<u64>,
     memory_limit_bytes: Option<usize>,
     stack_limit_bytes: Option<usize>,
+    max_nesting: usize,
     /// Address of a local in `new`, the reference point for stack use.
     stack_base: usize,
     start_timestamp: u64,
@@ -72,6 +73,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             time_limit_ms,
             memory_limit_bytes: None,
             stack_limit_bytes: None,
+            max_nesting: usize::MAX,
             stack_base: stack_address(),
             start_timestamp,
             scope: std::cell::RefCell::new(ScopeStack::new(arena)),
@@ -82,6 +84,18 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     /// arena take more than `limit_bytes`. `None` means no limit.
     pub fn with_memory_limit(mut self, limit_bytes: Option<usize>) -> Self {
         self.memory_limit_bytes = limit_bytes;
+        self
+    }
+
+    /// Fail with [`Error::NestingLimitExceeded`] when an expression produces
+    /// a value with more than `limit` levels of arrays and objects. `None`
+    /// means no limit.
+    ///
+    /// Values are walked recursively when they are compared, serialized or
+    /// converted, so a value nested without bound overflows the stack. A loop
+    /// can build one without any deep recursion of its own.
+    pub fn with_nesting_limit(mut self, limit: Option<usize>) -> Self {
+        self.max_nesting = limit.unwrap_or(usize::MAX);
         self
     }
 
@@ -178,13 +192,21 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     /// Evaluate one AST node against a context value.
     pub fn evaluate(&self, node: &'a Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         self.depth.set(self.depth.get() + 1);
-        self.check_limits(node.span)?;
-
-        let result = self.evaluate_inner(node, input);
-
+        let result = self
+            .check_limits(node.span)
+            .and_then(|()| self.evaluate_inner(node, input));
         self.depth.set(self.depth.get() - 1);
 
         let mut result = result?;
+
+        // Checking every node's result keeps a value nested past the limit
+        // from ever being built upon.
+        if result.nesting() as usize > self.max_nesting {
+            return Err(Error::NestingLimitExceeded {
+                limit: self.max_nesting,
+                span: Some(node.span),
+            });
+        }
 
         // Apply predicates
         if let Some(ref filters) = node.predicates {
@@ -1712,7 +1734,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 // accounts for. Count it, so recursion through callbacks meets
                 // the depth limit like any other.
                 self.depth.set(self.depth.get() + 1);
-                let result = func(context, args);
+                let result = self.check_limits(span).and_then(|()| func(context, args));
                 self.depth.set(self.depth.get() - 1);
                 result
             }
@@ -1760,7 +1782,15 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                         slot.unwrap_or_else(|| supplied.next().unwrap_or_else(|| self.undefined()))
                     })
                     .collect();
-                self.apply_once(span, input, func, &full)
+                // A partial of a partial of a partial... unwinds one native
+                // frame per layer without evaluating any node, so it counts
+                // as a level and meets the limits here.
+                self.depth.set(self.depth.get() + 1);
+                let result = self
+                    .check_limits(span)
+                    .and_then(|()| self.apply_once(span, input, func, &full));
+                self.depth.set(self.depth.get() - 1);
+                result
             }
             _ => Err(Error::T1006InvokedNonFunction(span)),
         }

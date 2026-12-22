@@ -18,7 +18,7 @@ impl<'a> PartialEq<Value<'a>> for Value<'a> {
             (Value::Number(l), Value::Number(r)) => *l == *r,
             (Value::Bool(l), Value::Bool(r)) => *l == *r,
             (Value::String(l), Value::String(r)) => *l == *r,
-            (Value::Array(l, ..), Value::Array(r, ..)) => *l == *r,
+            (Value::Array(l, ..), Value::Array(r, ..)) => **l == **r,
             (Value::Object(l), Value::Object(r)) => *l == *r,
             (Value::Range(l), Value::Range(r)) => *l == *r,
             (Value::Regex(l), Value::Regex(r)) => l == r,
@@ -69,7 +69,7 @@ impl std::fmt::Debug for Value<'_> {
             Value::Decimal(n) => f.write_str(n),
             Value::Bool(b) => b.fmt(f),
             Value::String(s) => s.fmt(f),
-            Value::Array(a, _) => a.fmt(f),
+            Value::Array(a, _) => (**a).fmt(f),
             Value::Object(o) => o.fmt(f),
             Value::Regex(r) => write!(f, "<regex({:?})>", r),
             Value::Lambda { .. } => write!(f, "<lambda>"),
@@ -109,7 +109,7 @@ impl Hash for Value<'_> {
             Value::Decimal(n) => n.hash(state),
             Value::Bool(b) => b.hash(state),
             Value::String(s) => s.hash(state),
-            Value::Array(a, _) => a.hash(state),
+            Value::Array(a, _) => (**a).hash(state),
             Value::Object(map) => {
                 let mut keys_sorted = map.keys().collect::<Vec<_>>();
                 keys_sorted.sort_unstable();

@@ -381,7 +381,11 @@ fn process_lambda(body: &mut Box<Ast>) -> Result<()> {
 
 fn tail_call_optimize(mut expr: Ast) -> Result<Ast> {
     match &mut expr.kind {
-        AstKind::Function { .. } if expr.predicates.is_none() => {
+        // A partial application (`$f(?)`) makes a function, it does not call
+        // one, so there is no call to defer.
+        AstKind::Function {
+            is_partial: false, ..
+        } if expr.predicates.is_none() => {
             let span = expr.span;
             let thunk = Ast::new(
                 AstKind::Lambda {

@@ -290,10 +290,10 @@ pub fn fn_zip<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result<
         return Ok(Value::array(context.arena, ArrayFlags::empty()));
     }
 
-    let arrays: Vec<&bumpalo::collections::Vec<'a, &'a Value<'a>>> = args
+    let arrays: Vec<&[&'a Value<'a>]> = args
         .iter()
         .filter_map(|arg| match *arg {
-            Value::Array(ref arr, _) => Some(arr),
+            Value::Array(ref arr, _) => Some(&**arr),
             _ => None,
         })
         .collect();

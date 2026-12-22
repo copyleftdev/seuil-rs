@@ -115,7 +115,25 @@ pub struct EvalConfig<'a> {
     /// gives a spawned thread; an optimized build uses about 750 KiB of stack
     /// at the default depth limit. Raise it only if the calling thread has a
     /// larger stack, and set `None` only for trusted expressions.
+    ///
+    /// Stack use is read at every evaluation step and function call, not
+    /// continuously, so the work of one step comes on top. Recursion over a
+    /// value is bounded separately, by `max_nesting`.
     pub max_stack_bytes: Option<usize>,
+
+    /// Maximum levels of arrays and objects nested in one another, in any
+    /// value the expression produces. Default: `Some(128)`.
+    ///
+    /// A loop can nest a value thousands of levels deep, and comparing,
+    /// serializing or returning such a value recurses once per level. Past
+    /// the limit the evaluation stops with [`Error::NestingLimitExceeded`].
+    /// The default is the depth `serde_json` accepts when it parses JSON
+    /// text, so it admits any document read that way.
+    ///
+    /// The input itself is converted before any limit applies: a
+    /// `serde_json::Value` built in code and nested deeper than the stack
+    /// allows is the caller's to avoid.
+    pub max_nesting: Option<usize>,
 
     /// The environment providing time, randomness, and UUIDs.
     ///
@@ -131,6 +149,9 @@ static DEFAULT_ENV: RealEnvironment = RealEnvironment::new_const();
 /// the caller's own frames and for the work between two limit checks.
 const DEFAULT_MAX_STACK_BYTES: usize = 1024 * 1024;
 
+/// The recursion limit of `serde_json` when it parses JSON text.
+const DEFAULT_MAX_NESTING: usize = 128;
+
 impl Default for EvalConfig<'_> {
     fn default() -> Self {
         Self {
@@ -138,6 +159,7 @@ impl Default for EvalConfig<'_> {
             time_limit_ms: Some(5000),
             memory_limit_bytes: None,
             max_stack_bytes: Some(DEFAULT_MAX_STACK_BYTES),
+            max_nesting: Some(DEFAULT_MAX_NESTING),
             environment: &DEFAULT_ENV,
         }
     }
@@ -365,6 +387,7 @@ impl Seuil {
             time_limit_ms,
         )
         .with_memory_limit(config.memory_limit_bytes)
+        .with_nesting_limit(config.max_nesting)
         .with_stack_limit(config.max_stack_bytes);
         evaluator.bind_natives();
 
@@ -435,6 +458,7 @@ mod tests {
         assert_eq!(config.time_limit_ms, Some(5000));
         assert!(config.memory_limit_bytes.is_none());
         assert_eq!(config.max_stack_bytes, Some(1024 * 1024));
+        assert_eq!(config.max_nesting, Some(128));
     }
 
     #[test]
