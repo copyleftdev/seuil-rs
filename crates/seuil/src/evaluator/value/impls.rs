@@ -111,7 +111,7 @@ impl Hash for Value<'_> {
             Value::Array(a, _) => a.hash(state),
             Value::Object(map) => {
                 let mut keys_sorted = map.keys().collect::<Vec<_>>();
-                keys_sorted.sort();
+                keys_sorted.sort_unstable();
                 for key in keys_sorted {
                     key.hash(state);
                     map.get(key).hash(state);

@@ -14,6 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and return strings when given string operands (issue #1).
 - Precision regression tests and CI coverage with the feature enabled and disabled.
 
+### Fixed
+
+- Every evaluation leaked heap memory: object tables and keys, native function
+  names, and the AST copies held by lambdas, regexes and transformers were never
+  freed, because the arena does not run destructors. No `Value` variant owns
+  memory outside the arena any more (issue #3).
+
+### Changed
+
+- `Value::Object` holds the new arena-backed `ObjectMap` in place of
+  `IndexMap<String, _>`, and `Value::entries()` yields `(&str, &Value)` pairs.
+- `Value::Lambda`, `Value::Regex` and `Value::Transformer` borrow their AST from
+  the compiled expression, and `Value::NativeFn::name` is a `&str`.
+- `Evaluator::new` takes the chain AST as `Option<&Ast>`, and
+  `Evaluator::evaluate` requires the AST to outlive the arena borrow.
+- `indexmap` is no longer a dependency.
+
 ## [0.1.0] - 2026-04-04
 
 ### Added

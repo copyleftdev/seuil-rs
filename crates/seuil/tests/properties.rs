@@ -27,7 +27,7 @@ fn eval_with_limits(
     let arena = Bump::new();
     let env = MockEnvironment::new(seed);
     let chain_ast = parser::parse("function($f, $g) { function($x){ $g($f($x)) } }").ok();
-    let evaluator = Evaluator::new(&arena, &env, chain_ast, 50, Some(500));
+    let evaluator = Evaluator::new(&arena, &env, chain_ast.as_ref(), 50, Some(500));
 
     let input = Value::from_json(&arena, json_input);
     evaluator.bind_natives();
@@ -96,7 +96,7 @@ fn json_value_strategy() -> impl Strategy<Value = serde_json::Value> {
         Just(serde_json::Value::Null),
         any::<bool>().prop_map(serde_json::Value::Bool),
         (-1000i64..1000).prop_map(|n| serde_json::json!(n)),
-        "[a-z]{0,20}".prop_map(|s| serde_json::Value::String(s)),
+        "[a-z]{0,20}".prop_map(serde_json::Value::String),
         Just(serde_json::json!({})),
         Just(serde_json::json!([])),
         Just(serde_json::json!({"name": "Alice", "age": 30})),

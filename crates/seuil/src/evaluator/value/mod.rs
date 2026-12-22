@@ -1,9 +1,14 @@
 //! Core value type for JSONata evaluation.
 //!
 //! All values are arena-allocated via bumpalo. Zero unsafe blocks.
+//!
+//! The arena never runs destructors, so no variant may own memory outside
+//! it: text and collections are arena-backed, and AST fragments are borrowed
+//! from the compiled expression, which outlives the evaluation.
 
 pub mod impls;
 pub mod iterator;
+pub mod object;
 pub mod range;
 pub mod serialize;
 
@@ -13,13 +18,13 @@ use bitflags::bitflags;
 use bumpalo::collections::String as BumpString;
 use bumpalo::collections::Vec as BumpVec;
 use bumpalo::Bump;
-use indexmap::IndexMap;
 
 use crate::parser::ast::{Ast, AstKind, RegexLiteral};
 use crate::{Error, Result, Span};
 
 use self::range::Range;
 pub use iterator::MemberIterator;
+pub use object::{Entries, ObjectMap};
 
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,24 +49,24 @@ pub enum Value<'a> {
     Decimal(BumpString<'a>),
     Bool(bool),
     String(BumpString<'a>),
-    Regex(std::boxed::Box<RegexLiteral>),
+    Regex(&'a RegexLiteral),
     Array(BumpVec<'a, &'a Value<'a>>, ArrayFlags),
-    Object(IndexMap<String, &'a Value<'a>>),
+    Object(ObjectMap<'a>),
     Range(Range<'a>),
     Lambda {
-        ast: bumpalo::boxed::Box<'a, Ast>,
+        ast: &'a Ast,
         input: &'a Value<'a>,
         captures: BumpVec<'a, (BumpString<'a>, &'a Value<'a>)>,
     },
     NativeFn {
-        name: String,
+        name: &'a str,
         arity: usize,
         func: fn(FnContext<'a, '_>, &[&'a Value<'a>]) -> Result<&'a Value<'a>>,
     },
     Transformer {
-        pattern: std::boxed::Box<Ast>,
-        update: std::boxed::Box<Ast>,
-        delete: Option<std::boxed::Box<Ast>>,
+        pattern: &'a Ast,
+        update: &'a Ast,
+        delete: Option<&'a Ast>,
     },
 }
 
@@ -173,11 +178,11 @@ impl<'a> Value<'a> {
     }
 
     pub fn object(arena: &'a Bump) -> &'a mut Value<'a> {
-        arena.alloc(Value::Object(IndexMap::new()))
+        arena.alloc(Value::Object(ObjectMap::new_in(arena)))
     }
 
     pub fn object_with_capacity(arena: &'a Bump, capacity: usize) -> &'a mut Value<'a> {
-        arena.alloc(Value::Object(IndexMap::with_capacity(capacity)))
+        arena.alloc(Value::Object(ObjectMap::with_capacity_in(capacity, arena)))
     }
 
     pub fn range(arena: &'a Bump, start: isize, end: isize) -> &'a mut Value<'a> {
@@ -387,7 +392,7 @@ impl<'a> Value<'a> {
         }
     }
 
-    pub fn entries(&self) -> indexmap::map::Iter<'_, String, &'a Value<'a>> {
+    pub fn entries(&self) -> Entries<'_, 'a> {
         match self {
             Value::Object(map) => map.iter(),
             _ => panic!("Value::entries called on non-object"),
@@ -396,7 +401,7 @@ impl<'a> Value<'a> {
 
     pub fn get_entry(&self, key: &str) -> Option<&'a Value<'a>> {
         match self {
-            Value::Object(ref map) => map.get(key).copied(),
+            Value::Object(ref map) => map.get(key),
             _ => None,
         }
     }
@@ -417,7 +422,7 @@ impl<'a> Value<'a> {
     pub fn insert(&mut self, key: &str, value: &'a Value<'a>) {
         match self {
             Value::Object(ref mut map) => {
-                map.insert(key.to_string(), value);
+                map.insert(key, value);
             }
             _ => panic!("Value::insert called on non-object"),
         }
@@ -434,7 +439,7 @@ impl<'a> Value<'a> {
 
     pub fn arity(&self) -> usize {
         match self {
-            Value::Lambda { ref ast, .. } => {
+            Value::Lambda { ast, .. } => {
                 if let AstKind::Lambda { ref args, .. } = ast.kind {
                     args.len()
                 } else {
@@ -506,9 +511,9 @@ impl<'a> Value<'a> {
             Value::String(s) => arena.alloc(Value::String(s.clone())),
             Value::Array(a, f) => Value::array_from(arena, a.clone(), *f),
             Value::Object(o) => {
-                let mut new_map = IndexMap::with_capacity(o.len());
+                let mut new_map = ObjectMap::with_capacity_in(o.len(), arena);
                 for (k, v) in o.iter() {
-                    new_map.insert(k.clone(), *v);
+                    new_map.insert(k, v);
                 }
                 arena.alloc(Value::Object(new_map))
             }
@@ -517,12 +522,12 @@ impl<'a> Value<'a> {
                 input,
                 captures,
             } => arena.alloc(Value::Lambda {
-                ast: bumpalo::boxed::Box::new_in(ast.as_ref().clone(), arena),
+                ast,
                 input,
                 captures: captures.clone(),
             }),
             Value::NativeFn { name, arity, func } => arena.alloc(Value::NativeFn {
-                name: name.clone(),
+                name,
                 arity: *arity,
                 func: *func,
             }),
@@ -531,12 +536,12 @@ impl<'a> Value<'a> {
                 update,
                 delete,
             } => arena.alloc(Value::Transformer {
-                pattern: pattern.clone(),
-                update: update.clone(),
-                delete: delete.clone(),
+                pattern,
+                update,
+                delete: *delete,
             }),
             Value::Range(r) => arena.alloc(Value::Range(r.clone())),
-            Value::Regex(r) => arena.alloc(Value::Regex(r.clone())),
+            Value::Regex(r) => arena.alloc(Value::Regex(r)),
         }
     }
 
@@ -610,9 +615,9 @@ impl<'a> Value<'a> {
                 array
             }
             serde_json::Value::Object(o) => {
-                let mut map = IndexMap::with_capacity(o.len());
+                let mut map = ObjectMap::with_capacity_in(o.len(), arena);
                 for (k, v) in o {
-                    map.insert(k.clone(), Value::from_json(arena, v) as &Value<'a>);
+                    map.insert(k, Value::from_json(arena, v));
                 }
                 arena.alloc(Value::Object(map))
             }

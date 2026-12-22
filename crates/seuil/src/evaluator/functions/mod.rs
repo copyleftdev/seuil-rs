@@ -33,7 +33,7 @@ macro_rules! bind_native {
         $scope.bind(
             $name,
             $arena.alloc(Value::NativeFn {
-                name: $name.to_string(),
+                name: $name,
                 arity: $arity,
                 func: $func,
             }),
@@ -219,7 +219,7 @@ mod tests {
         assert!(val.is_function());
         match val {
             Value::NativeFn { name, arity, .. } => {
-                assert_eq!(name, "sum");
+                assert_eq!(*name, "sum");
                 assert_eq!(*arity, 1);
             }
             _ => panic!("expected NativeFn"),
