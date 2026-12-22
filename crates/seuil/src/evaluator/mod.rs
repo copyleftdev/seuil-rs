@@ -9,5 +9,5 @@ pub mod scope;
 pub mod value;
 
 // Re-exports
-pub use scope::ScopeStack;
+pub use scope::{Frame, ScopeStack};
 pub use value::{ArrayFlags, EvalScratch, Value};

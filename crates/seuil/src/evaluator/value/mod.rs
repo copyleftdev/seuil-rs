@@ -19,6 +19,7 @@ use bumpalo::collections::String as BumpString;
 use bumpalo::collections::Vec as BumpVec;
 use bumpalo::Bump;
 
+use crate::evaluator::scope::Frame;
 use crate::parser::ast::{Ast, AstKind, RegexLiteral};
 use crate::{Error, Result, Span};
 
@@ -56,7 +57,8 @@ pub enum Value<'a> {
     Lambda {
         ast: &'a Ast,
         input: &'a Value<'a>,
-        captures: BumpVec<'a, (BumpString<'a>, &'a Value<'a>)>,
+        /// The scope the lambda was created in.
+        env: &'a Frame<'a>,
     },
     NativeFn {
         name: &'a str,
@@ -530,15 +532,7 @@ impl<'a> Value<'a> {
                 }
                 arena.alloc(Value::Object(new_map))
             }
-            Value::Lambda {
-                ast,
-                input,
-                captures,
-            } => arena.alloc(Value::Lambda {
-                ast,
-                input,
-                captures: captures.clone(),
-            }),
+            Value::Lambda { ast, input, env } => arena.alloc(Value::Lambda { ast, input, env }),
             Value::NativeFn { name, arity, func } => arena.alloc(Value::NativeFn {
                 name,
                 arity: *arity,

@@ -1,106 +1,116 @@
-//! Stack-based variable scoping.
+//! Lexical variable scoping.
 //!
-//! Replaces the `Rc<RefCell<HashMap>>` frame chain from Stedi's implementation
-//! with a flat, cache-friendly scope stack. Lookups are reverse linear scans,
-//! which outperform HashMap for the typical JSONata scope size (< 20 bindings).
+//! Variables live in a chain of frames allocated in the evaluation arena.
+//! A lambda keeps a reference to the frame it was created in, so it sees
+//! bindings added to that frame afterwards. That is what lets a function
+//! refer to itself, or two functions to each other, wherever they are
+//! defined, and it makes creating a closure O(1).
 
-use bumpalo::collections::String as BumpString;
+use std::cell::RefCell;
+
 use bumpalo::collections::Vec as BumpVec;
 use bumpalo::Bump;
 
 use super::value::Value;
 
-/// A stack-based variable scope.
-///
-/// Variables are stored in a flat vector with scope boundary markers.
-/// Lookup scans backward from the top (most recent binding wins).
-pub struct ScopeStack<'a> {
-    /// (name, value, scope_depth) entries
-    entries: Vec<(&'a str, &'a Value<'a>, u32)>,
-    /// Current scope depth
-    depth: u32,
-    /// Stack of scope boundary markers (index into entries)
-    boundaries: Vec<usize>,
+/// One level of bindings, with a link to the enclosing level.
+pub struct Frame<'a> {
+    parent: Option<&'a Frame<'a>>,
+    bindings: RefCell<BumpVec<'a, (&'a str, &'a Value<'a>)>>,
 }
 
-impl<'a> ScopeStack<'a> {
-    pub fn new() -> Self {
-        Self {
-            entries: Vec::with_capacity(64),
-            depth: 0,
-            boundaries: Vec::with_capacity(16),
+impl<'a> Frame<'a> {
+    fn new_in(arena: &'a Bump, parent: Option<&'a Frame<'a>>) -> &'a Frame<'a> {
+        arena.alloc(Frame {
+            parent,
+            bindings: RefCell::new(BumpVec::new_in(arena)),
+        })
+    }
+
+    /// Bind `name` in this frame, replacing an earlier binding of the name.
+    fn bind(&self, name: &'a str, value: &'a Value<'a>) {
+        let mut bindings = self.bindings.borrow_mut();
+        match bindings.iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = value,
+            None => bindings.push((name, value)),
         }
     }
 
-    /// Push a new scope level.
+    /// Look `name` up in this frame, then in each enclosing one.
+    pub fn lookup(&self, name: &str) -> Option<&'a Value<'a>> {
+        let mut frame = Some(self);
+        while let Some(current) = frame {
+            let bindings = current.bindings.borrow();
+            if let Some(&(_, value)) = bindings.iter().find(|(n, _)| *n == name) {
+                return Some(value);
+            }
+            frame = current.parent;
+        }
+        None
+    }
+}
+
+/// The scope an evaluation is currently in: a cursor into the frame chain.
+pub struct ScopeStack<'a> {
+    arena: &'a Bump,
+    current: &'a Frame<'a>,
+    depth: u32,
+}
+
+impl<'a> ScopeStack<'a> {
+    pub fn new(arena: &'a Bump) -> Self {
+        Self {
+            arena,
+            current: Frame::new_in(arena, None),
+            depth: 0,
+        }
+    }
+
+    /// Enter a new scope nested in the current one.
     pub fn push_scope(&mut self) {
-        self.boundaries.push(self.entries.len());
+        self.current = Frame::new_in(self.arena, Some(self.current));
         self.depth += 1;
     }
 
-    /// Pop the current scope, removing all bindings added since the last `push_scope`.
+    /// Leave the current scope for the one that encloses it.
     pub fn pop_scope(&mut self) {
-        if let Some(boundary) = self.boundaries.pop() {
-            self.entries.truncate(boundary);
-            self.depth -= 1;
+        if let Some(parent) = self.current.parent {
+            self.current = parent;
+            self.depth = self.depth.saturating_sub(1);
         }
     }
 
     /// Bind a variable in the current scope.
     pub fn bind(&mut self, name: &'a str, value: &'a Value<'a>) {
-        self.entries.push((name, value, self.depth));
+        self.current.bind(name, value);
     }
 
-    /// Look up a variable by name, searching from most recent to oldest.
+    /// Look up a variable, innermost scope first.
     pub fn lookup(&self, name: &str) -> Option<&'a Value<'a>> {
-        // Reverse scan — most recent binding wins (lexical scoping)
-        for &(n, v, _) in self.entries.iter().rev() {
-            if n == name {
-                return Some(v);
-            }
-        }
-        None
+        self.current.lookup(name)
     }
 
-    /// Current scope depth.
+    /// Number of scopes entered with `push_scope` and not yet left.
     pub fn depth(&self) -> u32 {
         self.depth
     }
 
-    /// Snapshot all current bindings for lambda capture.
-    /// Returns a bump-allocated vector of (name, value) pairs.
-    pub fn capture(&self, arena: &'a Bump) -> BumpVec<'a, (BumpString<'a>, &'a Value<'a>)> {
-        // Deduplicate: keep only the most recent binding for each name
-        let mut seen = Vec::new();
-        let mut captures = BumpVec::new_in(arena);
-
-        for &(name, value, _) in self.entries.iter().rev() {
-            if !seen.contains(&name) {
-                seen.push(name);
-                captures.push((BumpString::from_str_in(name, arena), value));
-            }
-        }
-
-        captures
+    /// The frame of the current scope, for a closure to keep.
+    pub fn current(&self) -> &'a Frame<'a> {
+        self.current
     }
 
-    /// Restore captured bindings into the current scope.
-    /// The captures must have lifetime 'a (arena-allocated strings).
-    pub fn restore_captures<'c>(
-        &mut self,
-        captures: &'c BumpVec<'a, (BumpString<'a>, &'a Value<'a>)>,
-    ) where
-        'c: 'a,
-    {
-        for (name, value) in captures.iter() {
-            self.entries.push((name.as_str(), *value, self.depth));
-        }
+    /// Continue in a new scope nested in `frame`, such as the one a closure
+    /// was created in. Returns the scope to hand back to [`Self::leave`].
+    pub fn enter(&mut self, frame: &'a Frame<'a>) -> &'a Frame<'a> {
+        let previous = self.current;
+        self.current = Frame::new_in(self.arena, Some(frame));
+        previous
     }
-}
 
-impl Default for ScopeStack<'_> {
-    fn default() -> Self {
-        Self::new()
+    /// Return to the scope that [`Self::enter`] left.
+    pub fn leave(&mut self, previous: &'a Frame<'a>) {
+        self.current = previous;
     }
 }
 
@@ -111,7 +121,7 @@ mod tests {
     #[test]
     fn basic_bind_and_lookup() {
         let arena = Bump::new();
-        let mut scope = ScopeStack::new();
+        let mut scope = ScopeStack::new(&arena);
 
         let val = Value::number(&arena, 42.0);
         scope.bind("x", val);
@@ -123,7 +133,7 @@ mod tests {
     #[test]
     fn scope_push_pop() {
         let arena = Bump::new();
-        let mut scope = ScopeStack::new();
+        let mut scope = ScopeStack::new(&arena);
 
         scope.bind("a", Value::number(&arena, 1.0));
 
@@ -142,7 +152,7 @@ mod tests {
     #[test]
     fn shadowing() {
         let arena = Bump::new();
-        let mut scope = ScopeStack::new();
+        let mut scope = ScopeStack::new(&arena);
 
         scope.bind("x", Value::number(&arena, 1.0));
         scope.push_scope();
@@ -155,48 +165,59 @@ mod tests {
     }
 
     #[test]
-    fn capture_snapshot() {
+    fn rebinding_replaces_within_a_scope() {
         let arena = Bump::new();
-        let mut scope = ScopeStack::new();
+        let mut scope = ScopeStack::new(&arena);
 
-        scope.bind("a", Value::number(&arena, 1.0));
-        scope.bind("b", Value::number(&arena, 2.0));
-
-        let captures = scope.capture(&arena);
-        assert_eq!(captures.len(), 2);
-
-        // Verify the captures contain the right values
-        let a = captures.iter().find(|(n, _)| n.as_str() == "a");
-        assert!(a.is_some());
-        assert_eq!(a.unwrap().1.as_f64(), 1.0);
-
-        let b = captures.iter().find(|(n, _)| n.as_str() == "b");
-        assert!(b.is_some());
-        assert_eq!(b.unwrap().1.as_f64(), 2.0);
+        scope.bind("x", Value::number(&arena, 1.0));
+        scope.bind("x", Value::number(&arena, 2.0));
+        assert_eq!(scope.lookup("x").unwrap().as_f64(), 2.0);
+        assert_eq!(scope.current().bindings.borrow().len(), 1);
     }
 
     #[test]
-    fn capture_deduplicates() {
+    fn a_kept_frame_sees_later_bindings() {
         let arena = Bump::new();
-        let mut scope = ScopeStack::new();
+        let mut scope = ScopeStack::new(&arena);
 
-        scope.bind("x", Value::number(&arena, 1.0));
         scope.push_scope();
-        scope.bind("x", Value::number(&arena, 2.0));
+        let kept = scope.current();
+        scope.bind("late", Value::number(&arena, 7.0));
+        scope.pop_scope();
 
-        let captures = scope.capture(&arena);
-        // Only the most recent "x" should be captured
-        let x_count = captures.iter().filter(|(n, _)| n.as_str() == "x").count();
-        assert_eq!(x_count, 1);
+        // The scope has been left, yet the frame still resolves the name.
+        assert!(scope.lookup("late").is_none());
+        assert_eq!(kept.lookup("late").unwrap().as_f64(), 7.0);
+    }
 
-        // And it should be the shadowed value
-        let (_, val) = captures.iter().find(|(n, _)| n.as_str() == "x").unwrap();
-        assert_eq!(val.as_f64(), 2.0);
+    #[test]
+    fn enter_and_leave_switch_scope() {
+        let arena = Bump::new();
+        let mut scope = ScopeStack::new(&arena);
+
+        scope.push_scope();
+        scope.bind("inner", Value::number(&arena, 1.0));
+        let closure_frame = scope.current();
+        scope.pop_scope();
+        scope.bind("outer", Value::number(&arena, 2.0));
+
+        let previous = scope.enter(closure_frame);
+        scope.bind("param", Value::number(&arena, 3.0));
+        assert_eq!(scope.lookup("inner").unwrap().as_f64(), 1.0);
+        assert_eq!(scope.lookup("outer").unwrap().as_f64(), 2.0);
+        assert_eq!(scope.lookup("param").unwrap().as_f64(), 3.0);
+        scope.leave(previous);
+
+        assert!(scope.lookup("inner").is_none());
+        assert!(scope.lookup("param").is_none());
+        // Bindings made after `enter` went into a fresh frame, not the closure's.
+        assert!(closure_frame.lookup("param").is_none());
     }
 
     #[test]
     fn depth_tracking() {
-        let mut scope = ScopeStack::<'_>::new();
+        let arena = Bump::new();
+        let mut scope = ScopeStack::new(&arena);
         assert_eq!(scope.depth(), 0);
 
         scope.push_scope();

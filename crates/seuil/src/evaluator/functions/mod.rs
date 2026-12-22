@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn bind_all_natives_populates_scope() {
         let arena = Bump::new();
-        let mut scope = ScopeStack::new();
+        let mut scope = ScopeStack::new(&arena);
         bind_all_natives(&mut scope, &arena);
 
         // Spot-check a few functions are bound
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn bound_values_are_native_fns() {
         let arena = Bump::new();
-        let mut scope = ScopeStack::new();
+        let mut scope = ScopeStack::new(&arena);
         bind_all_natives(&mut scope, &arena);
 
         let val = scope.lookup("sum").unwrap();

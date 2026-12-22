@@ -1,7 +1,7 @@
 //! Core evaluator engine for JSONata expressions.
 //!
 //! Walks the AST produced by the parser and produces a `Value` result.
-//! All values are arena-allocated; the scope lives inside the `Evaluator`
+//! All values and scope frames are arena-allocated; the scope cursor lives inside the `Evaluator`
 //! behind a `RefCell` so that nested native-fn calls never conflict.
 
 use bumpalo::collections::String as BumpString;
@@ -58,7 +58,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             time_limit_ms,
             memory_limit_bytes: None,
             start_timestamp,
-            scope: std::cell::RefCell::new(ScopeStack::new()),
+            scope: std::cell::RefCell::new(ScopeStack::new(arena)),
         }
     }
 
@@ -215,11 +215,11 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             AstKind::Path(ref steps) => self.evaluate_path(node, steps, input),
 
             AstKind::Lambda { .. } => {
-                let captures = self.scope.borrow().capture(self.arena);
+                let env = self.scope.borrow().current();
                 Ok(self.arena.alloc(Value::Lambda {
                     ast: node,
                     input,
-                    captures,
+                    env,
                 }))
             }
 
@@ -1523,9 +1523,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         while let Value::Lambda {
             ast,
             input: lambda_input,
-            ref captures,
-            ..
-        } = result
+            env,
+        } = *result
         {
             if let AstKind::Lambda {
                 ref body,
@@ -1537,17 +1536,19 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     ref proc, ref args, ..
                 } = body.kind
                 {
-                    {
-                        let mut scope = self.scope.borrow_mut();
-                        scope.push_scope();
-                        scope.restore_captures(captures);
-                    }
-                    let next = self.evaluate(proc, lambda_input)?;
-                    let mut evaluated_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        evaluated_args.push(self.evaluate(arg, lambda_input)?);
-                    }
-                    self.scope.borrow_mut().pop_scope();
+                    // The pending call is evaluated in the scope it was
+                    // written in, which is left again whatever the outcome.
+                    let previous = self.scope.borrow_mut().enter(env);
+                    let pending = (|| {
+                        let next = self.evaluate(proc, lambda_input)?;
+                        let mut evaluated_args = Vec::with_capacity(args.len());
+                        for arg in args {
+                            evaluated_args.push(self.evaluate(arg, lambda_input)?);
+                        }
+                        Ok((next, evaluated_args))
+                    })();
+                    self.scope.borrow_mut().leave(previous);
+                    let (next, evaluated_args) = pending?;
 
                     result = self.apply_once(proc.span, input, next, &evaluated_args)?;
                 } else {
@@ -1587,8 +1588,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             Value::Lambda {
                 ast,
                 input: lambda_input,
-                ref captures,
-                ..
+                env,
             } => {
                 if let AstKind::Lambda {
                     ref body,
@@ -1596,21 +1596,22 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     ..
                 } = ast.kind
                 {
-                    {
+                    // The body runs in a new scope inside the one the lambda
+                    // was created in, not inside the caller's.
+                    let previous = {
                         let mut scope = self.scope.borrow_mut();
-                        scope.push_scope();
-                        scope.restore_captures(captures);
+                        let previous = scope.enter(env);
                         for (i, param) in param_names.iter().enumerate() {
                             if let AstKind::Var(ref name) = param.kind {
                                 let val = args.get(i).copied().unwrap_or_else(|| self.undefined());
-                                let n = BumpString::from_str_in(name, self.arena);
-                                scope.bind(n.into_bump_str(), val);
+                                scope.bind(name, val);
                             }
                         }
-                    }
-                    let result = self.evaluate(body, lambda_input)?;
-                    self.scope.borrow_mut().pop_scope();
-                    Ok(result)
+                        previous
+                    };
+                    let result = self.evaluate(body, lambda_input);
+                    self.scope.borrow_mut().leave(previous);
+                    result
                 } else {
                     Err(Error::T1006InvokedNonFunction(span))
                 }
