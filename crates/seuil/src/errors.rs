@@ -61,6 +61,7 @@ pub enum Error {
     S0202UnexpectedToken(Span, String, String),
     S0203ExpectedTokenBeforeEnd(Span, String),
     S0204UnknownOperator(Span, String),
+    S0207UnexpectedEnd(Span),
     S0208InvalidFunctionParam(Span, String),
     S0209InvalidPredicate(Span),
     S0210MultipleGroupBy(Span),
@@ -72,6 +73,8 @@ pub enum Error {
     S0216BindingAfterSort(Span),
     S0301EmptyRegex(Span),
     S0302UnterminatedRegex(Span),
+    S0401TypeParameterNotAllowed(Span),
+    S0402ChoiceWithTypeParameter(Span),
     S0303InvalidRegex(Span, String),
 
     // -----------------------------------------------------------------------
@@ -98,8 +101,11 @@ pub enum Error {
     },
     D3100RadixOutOfRange(Span, String),
     D3110InvalidDateTimeString(String),
+    D3120EvalSyntax(Span, String),
+    D3121EvalFailed(Span, String),
     D3130FormatNotSupported(String),
     D3131MixedDigitGroups(String),
+    D3140MalformedUrl(Span, String, String),
     D3132UnknownComponent(String),
     D3133PictureStringNameModifier(String),
     D3134TooManyTzDigits(String),
@@ -121,6 +127,7 @@ pub enum Error {
     T1006InvokedNonFunction(Span),
     T1007PartialApplyNonFunctionSuggest(Span, String),
     T1008PartialApplyNonFunction(Span),
+    T1010MatcherInvalid(Span, String),
     T2001LeftSideNotNumber(Span, String),
     T2002RightSideNotNumber(Span, String),
     T2003LeftSideNotInteger(Span),
@@ -178,6 +185,7 @@ impl Error {
             Error::S0202UnexpectedToken(..) => "S0202",
             Error::S0203ExpectedTokenBeforeEnd(..) => "S0203",
             Error::S0204UnknownOperator(..) => "S0204",
+            Error::S0207UnexpectedEnd(..) => "S0207",
             Error::S0208InvalidFunctionParam(..) => "S0208",
             Error::S0209InvalidPredicate(..) => "S0209",
             Error::S0210MultipleGroupBy(..) => "S0210",
@@ -189,6 +197,8 @@ impl Error {
             Error::S0216BindingAfterSort(..) => "S0216",
             Error::S0301EmptyRegex(..) => "S0301",
             Error::S0302UnterminatedRegex(..) => "S0302",
+            Error::S0401TypeParameterNotAllowed(..) => "S0401",
+            Error::S0402ChoiceWithTypeParameter(..) => "S0402",
             Error::S0303InvalidRegex(..) => "S0303",
             Error::D1001NumberOutOfRange(..) => "D1001",
             Error::D1002NegatingNonNumeric(..) => "D1002",
@@ -208,7 +218,10 @@ impl Error {
             Error::PictureStringInvalid { code } => code,
             Error::D3100RadixOutOfRange(..) => "D3100",
             Error::D3110InvalidDateTimeString(..) => "D3110",
+            Error::D3120EvalSyntax(..) => "D3120",
+            Error::D3121EvalFailed(..) => "D3121",
             Error::D3130FormatNotSupported(..) => "D3130",
+            Error::D3140MalformedUrl(..) => "D3140",
             Error::D3131MixedDigitGroups(..) => "D3131",
             Error::D3132UnknownComponent(..) => "D3132",
             Error::D3133PictureStringNameModifier(..) => "D3133",
@@ -227,6 +240,7 @@ impl Error {
             Error::T1006InvokedNonFunction(..) => "T1006",
             Error::T1007PartialApplyNonFunctionSuggest(..) => "T1007",
             Error::T1008PartialApplyNonFunction(..) => "T1008",
+            Error::T1010MatcherInvalid(..) => "T1010",
             Error::T2001LeftSideNotNumber(..) => "T2001",
             Error::T2002RightSideNotNumber(..) => "T2002",
             Error::T2003LeftSideNotInteger(..) => "T2003",
@@ -262,6 +276,13 @@ impl Error {
             | Error::S0216BindingAfterSort(s)
             | Error::S0301EmptyRegex(s)
             | Error::S0302UnterminatedRegex(s)
+            | Error::D3120EvalSyntax(s, _)
+            | Error::D3121EvalFailed(s, _)
+            | Error::D3140MalformedUrl(s, _, _)
+            | Error::S0207UnexpectedEnd(s)
+            | Error::T1010MatcherInvalid(s, _)
+            | Error::S0401TypeParameterNotAllowed(s)
+            | Error::S0402ChoiceWithTypeParameter(s)
             | Error::T2003LeftSideNotInteger(s)
             | Error::T2004RightSideNotInteger(s)
             | Error::T1006InvokedNonFunction(s)
@@ -353,6 +374,11 @@ impl fmt::Display for Error {
                 write!(f, "Expected `{t}` before end of expression")
             }
             Error::S0204UnknownOperator(_, t) => write!(f, "Unknown operator: `{t}`"),
+            Error::S0207UnexpectedEnd(_) => write!(f, "Unexpected end of expression"),
+            Error::T1010MatcherInvalid(_, name) => write!(
+                f,
+                "The matcher function argument passed to function {name} does not return the correct object structure"
+            ),
             Error::S0208InvalidFunctionParam(_, k) => write!(
                 f,
                 "Parameter `{k}` of function definition must be a variable name (start with $)"
@@ -390,6 +416,14 @@ impl fmt::Display for Error {
             Error::S0301EmptyRegex(_) => {
                 write!(f, "Empty regular expressions are not allowed")
             }
+            Error::S0401TypeParameterNotAllowed(_) => write!(
+                f,
+                "Type parameters can only be applied to functions and arrays"
+            ),
+            Error::S0402ChoiceWithTypeParameter(_) => write!(
+                f,
+                "A choice of types in a signature cannot contain a parameterized type"
+            ),
             Error::S0302UnterminatedRegex(_) => {
                 write!(f, "No terminating / in regular expression")
             }
@@ -470,6 +504,17 @@ impl fmt::Display for Error {
                 f,
                 "The radix of $formatBase must be between 2 and 36. It was given {radix}"
             ),
+            Error::D3120EvalSyntax(_, reason) => write!(
+                f,
+                "Syntax error in the expression passed to $eval: {reason}"
+            ),
+            Error::D3121EvalFailed(_, reason) => write!(
+                f,
+                "Error evaluating the expression passed to $eval: {reason}"
+            ),
+            Error::D3140MalformedUrl(_, name, value) => {
+                write!(f, "Malformed URL passed to ${name}(): \"{value}\"")
+            }
             Error::D3130FormatNotSupported(picture) => write!(
                 f,
                 "Formatting or parsing an integer as a sequence starting with \"{picture}\" is not supported"

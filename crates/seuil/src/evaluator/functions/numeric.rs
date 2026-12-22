@@ -22,6 +22,9 @@ pub fn fn_number<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resu
         Value::Bool(true) => Ok(Value::number(context.arena, 1)),
         Value::Bool(false) => Ok(Value::number(context.arena, 0)),
         Value::String(ref s) => {
+            if let Some(integer) = super::parse_radix_literal(s) {
+                return Ok(Value::number(context.arena, integer));
+            }
             let result: f64 = s.parse().map_err(|_| {
                 Error::D3030NonNumericCast(Span::at(context.char_index), format!("{}", arg))
             })?;

@@ -39,6 +39,9 @@ pub fn fn_number<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resu
         Value::Number(_) | Value::Decimal(_) => Ok(arg),
         Value::Bool(b) => Ok(Value::number(context.arena, i32::from(*b))),
         Value::String(s) => {
+            if let Some(integer) = super::parse_radix_literal(s) {
+                return Ok(Value::number(context.arena, integer));
+            }
             let n = parse(s).map_err(|_| {
                 Error::D3030NonNumericCast(Span::at(context.char_index), arg.to_string())
             })?;

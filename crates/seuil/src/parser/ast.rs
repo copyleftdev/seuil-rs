@@ -185,6 +185,8 @@ pub enum AstKind {
         args: Vec<Ast>,
         body: Box<Ast>,
         thunk: bool,
+        /// The declared signature, as in `function($x)<n:n>{ ... }`.
+        signature: Option<Vec<crate::signature::Param>>,
     },
     Ternary {
         cond: Box<Ast>,

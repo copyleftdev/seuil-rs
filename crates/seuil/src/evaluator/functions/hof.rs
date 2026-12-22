@@ -27,7 +27,8 @@ pub fn fn_map<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Result<
     // Wrap non-array in array for uniform handling
     let arr = Value::wrap_in_array_if_needed(context.arena, arr, ArrayFlags::empty());
     let span = Span::at(context.char_index);
-    let result = Value::array_with_capacity(context.arena, arr.len(), ArrayFlags::empty());
+    // A sequence: a single result is that value itself, not an array of one.
+    let result = Value::array_with_capacity(context.arena, arr.len(), ArrayFlags::SEQUENCE);
 
     // Determine how many args the callback expects, to avoid passing
     // extra args that would fail signature validation for native fns.
@@ -66,10 +67,10 @@ pub fn fn_filter<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resu
         return Ok(Value::undefined(context.arena));
     }
 
-    let was_array = original_arr.is_array();
     let arr = Value::wrap_in_array_if_needed(context.arena, original_arr, ArrayFlags::empty());
     let span = Span::at(context.char_index);
-    let result = Value::array(context.arena, ArrayFlags::empty());
+    // A sequence: no match is undefined, and one match is that item itself.
+    let result = Value::array(context.arena, ArrayFlags::SEQUENCE);
 
     let arity = if func.is_function() { func.arity() } else { 3 };
 
@@ -84,17 +85,6 @@ pub fn fn_filter<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resu
         let include = (context.apply_fn)(span, context.input, func, call_args)?;
         if include.is_truthy() {
             result.push(item);
-        }
-    }
-
-    // If original input was not an array and result has 0 or 1 element, unwrap
-    if !was_array {
-        if result.is_empty() {
-            return Ok(Value::undefined(context.arena));
-        } else if result.len() == 1 {
-            return Ok(result
-                .get_member(0)
-                .unwrap_or_else(|| Value::undefined(context.arena)));
         }
     }
 
@@ -173,9 +163,11 @@ pub fn fn_reduce<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resu
 
     let arr = Value::wrap_in_array_if_needed(context.arena, arr, ArrayFlags::empty());
     let span = Span::at(context.char_index);
+    let arity = if func.is_function() { func.arity() } else { 2 };
 
     // If init is provided, use it; otherwise use first element
-    let (init_val, start_index) = if let Some(init) = args.get(2) {
+    let init = args.get(2).filter(|init| !init.is_undefined());
+    let (init_val, start_index) = if let Some(init) = init {
         (*init, 0)
     } else {
         if arr.is_empty() {
@@ -193,7 +185,15 @@ pub fn fn_reduce<'a>(context: FnContext<'a, '_>, args: &[&'a Value<'a>]) -> Resu
         if i < start_index {
             continue;
         }
-        accumulator = (context.apply_fn)(span, context.input, func, &[accumulator, item])?;
+        // The function is also given the index and the whole array, when it
+        // takes that many arguments.
+        let index = Value::number(context.arena, i as f64);
+        let call_args: &[&'a Value<'a>] = match arity {
+            0..=2 => &[accumulator, item],
+            3 => &[accumulator, item, index],
+            _ => &[accumulator, item, index, arr],
+        };
+        accumulator = (context.apply_fn)(span, context.input, func, call_args)?;
     }
 
     Ok(accumulator)
@@ -236,6 +236,7 @@ mod tests {
             name: "dummy",
             arity: 1,
             func: |_ctx, _args| Ok(Value::undefined(_ctx.arena)),
+            signature: None,
         });
         let result = fn_map(c, &[undef, func]).unwrap();
         assert!(result.is_undefined());
@@ -250,6 +251,7 @@ mod tests {
             name: "dummy",
             arity: 1,
             func: |_ctx, _args| Ok(Value::undefined(_ctx.arena)),
+            signature: None,
         });
         let result = fn_filter(c, &[undef, func]).unwrap();
         assert!(result.is_undefined());
@@ -264,6 +266,7 @@ mod tests {
             name: "dummy",
             arity: 2,
             func: |_ctx, _args| Ok(Value::undefined(_ctx.arena)),
+            signature: None,
         });
         let result = fn_reduce(c, &[undef, func]).unwrap();
         assert!(result.is_undefined());

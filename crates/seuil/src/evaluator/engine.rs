@@ -12,6 +12,7 @@ use crate::clock::Environment;
 use crate::evaluator::scope::ScopeStack;
 use crate::evaluator::value::{ArrayFlags, EvalScratch, FnContext, Value};
 use crate::parser::ast::{Ast, AstKind, BinaryOp, SortTerms, UnaryOp};
+use crate::signature::{self, Mismatch};
 use crate::{Error, Result, Span};
 
 /// Entry in the transform updates table: (matched node pointer, optional update, optional delete keys).
@@ -36,6 +37,45 @@ fn stack_address() -> usize {
     std::ptr::addr_of!(marker) as usize
 }
 
+/// Owns the expressions that `$eval` compiles during one evaluation.
+///
+/// Values keep references into the syntax tree they came from (a function
+/// defined in evaluated text can be returned and called later), so a tree
+/// must live as long as the arena. The arena cannot own it, because it never
+/// runs destructors and the tree's heap memory would leak. This store is a
+/// chain of write-once cells that hands out references through `&self` and
+/// frees every tree when it is dropped.
+#[derive(Default)]
+pub struct EvalStore {
+    ast: std::cell::OnceCell<Ast>,
+    next: std::cell::OnceCell<Box<EvalStore>>,
+}
+
+impl EvalStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Keep `ast` in this link, which must be the empty last one, and give
+    /// it back with the new last link.
+    fn keep(&self, ast: Ast) -> (&Ast, &EvalStore) {
+        debug_assert!(self.ast.get().is_none() && self.next.get().is_none());
+        let kept = self.ast.get_or_init(|| ast);
+        let next = self.next.get_or_init(Box::default);
+        (kept, next)
+    }
+}
+
+impl Drop for EvalStore {
+    /// Link by link, so that a long chain does not recurse once per link.
+    fn drop(&mut self) {
+        let mut next = self.next.take();
+        while let Some(mut link) = next {
+            next = link.next.take();
+        }
+    }
+}
+
 pub struct Evaluator<'a, 'env> {
     arena: &'a Bump,
     env: &'env dyn Environment,
@@ -51,6 +91,11 @@ pub struct Evaluator<'a, 'env> {
     stack_base: usize,
     start_timestamp: u64,
     scope: std::cell::RefCell<ScopeStack<'a>>,
+    /// The empty last link of the store for `$eval`, when there is one.
+    eval_store: std::cell::Cell<Option<&'a EvalStore>>,
+    /// The tree of each text `$eval` has compiled, so that evaluating one
+    /// text in a loop compiles and keeps it once.
+    eval_cache: std::cell::RefCell<std::collections::HashMap<&'a str, &'a Ast>>,
 }
 
 impl<'a, 'env> Evaluator<'a, 'env> {
@@ -77,7 +122,16 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             stack_base: stack_address(),
             start_timestamp,
             scope: std::cell::RefCell::new(ScopeStack::new(arena)),
+            eval_store: std::cell::Cell::new(None),
+            eval_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
         }
+    }
+
+    /// Give `$eval` somewhere to keep the expressions it compiles. Without a
+    /// store `$eval` fails.
+    pub fn with_eval_store(self, store: &'a EvalStore) -> Self {
+        self.eval_store.set(Some(store));
+        self
     }
 
     /// Fail with [`Error::MemoryLimitExceeded`] once the values held in the
@@ -214,6 +268,14 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 if let AstKind::Filter(ref expr) = filter.kind {
                     result = self.evaluate_filter(expr, result)?;
                 }
+            }
+        }
+
+        // Grouping (`expr{key: value}`) on anything but a path, which groups
+        // its own steps.
+        if let Some((_, ref object)) = node.group_by {
+            if !matches!(node.kind, AstKind::Path(..)) {
+                result = self.evaluate_group_expression(node.span, object, result)?;
             }
         }
 
@@ -1437,14 +1499,23 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             input
         };
 
+        // Every value of an object, or every item of an array; arrays among
+        // them are flattened into the result.
+        let mut take = |value: &'a Value<'a>| {
+            if value.is_array() {
+                let flat = value.flatten(self.arena);
+                fn_append_internal(&mut values, flat);
+            } else {
+                values.push(value);
+            }
+        };
         if input.is_object() {
             for (_key, value) in input.entries() {
-                if value.is_array() {
-                    let flat = value.flatten(self.arena);
-                    fn_append_internal(&mut values, flat);
-                } else {
-                    values.push(value);
-                }
+                take(value);
+            }
+        } else if input.is_array() {
+            for value in input.members() {
+                take(value);
             }
         }
 
@@ -1576,6 +1647,85 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         Ok(self.arena.alloc(Value::Partial { func, args: bound }))
     }
 
+    /// `$eval(text [, context])`: compile `text` and evaluate it, against
+    /// `context` when given and otherwise against the current context value,
+    /// with the variables in scope at the call.
+    fn evaluate_text(
+        &self,
+        span: Span,
+        input: &'a Value<'a>,
+        args: &[&'a Value<'a>],
+    ) -> Result<&'a Value<'a>> {
+        let text = match args.first() {
+            None | Some(Value::Undefined) => return Ok(self.undefined()),
+            Some(Value::String(text)) => text.as_str(),
+            Some(_) => return Err(Error::T0410ArgumentNotValid(span, 1, "eval".to_string())),
+        };
+
+        let cached = self.eval_cache.borrow().get(text).copied();
+        let ast = match cached {
+            Some(ast) => ast,
+            None => {
+                let Some(store) = self.eval_store.get() else {
+                    return Err(Error::UnsupportedNode(
+                        span,
+                        "$eval, in an evaluator without an EvalStore".to_string(),
+                    ));
+                };
+                let parsed = crate::parser::parse(text)
+                    .map_err(|error| Error::D3120EvalSyntax(span, error.to_string()))?;
+                let (ast, last) = store.keep(parsed);
+                self.eval_store.set(Some(last));
+                let text: &'a str = self.arena.alloc_str(text);
+                self.eval_cache.borrow_mut().insert(text, ast);
+                ast
+            }
+        };
+
+        let result = match args.get(1) {
+            Some(context) if !context.is_undefined() => self.evaluate_input(ast, context),
+            _ => self.evaluate(ast, input),
+        };
+        result.map_err(|error| match error {
+            // Running out of a resource is not a fault of the text.
+            Error::DepthLimitExceeded { .. }
+            | Error::TimeLimitExceeded { .. }
+            | Error::MemoryLimitExceeded { .. }
+            | Error::StackLimitExceeded { .. }
+            | Error::NestingLimitExceeded { .. } => error,
+            other => Error::D3121EvalFailed(span, other.to_string()),
+        })
+    }
+
+    /// Check the arguments of a call against the function's signature and
+    /// give the arguments it should receive: see [`signature::validate`].
+    fn check_signature<'args>(
+        &self,
+        span: Span,
+        name: &str,
+        params: &[signature::Param],
+        args: &'args [&'a Value<'a>],
+        input: &'a Value<'a>,
+    ) -> Result<std::borrow::Cow<'args, [&'a Value<'a>]>> {
+        // A path sees a top-level array through a wrapper; a function gets
+        // the array itself.
+        let context = if input.has_flags(ArrayFlags::WRAPPED) {
+            input.get_member(0).unwrap_or(input)
+        } else {
+            input
+        };
+        signature::validate(params, args, context, self.arena).map_err(|mismatch| {
+            let name = name.to_string();
+            match mismatch {
+                Mismatch::Argument(index) => Error::T0410ArgumentNotValid(span, index, name),
+                Mismatch::Context(index) => Error::T0411ContextNotValid(span, index, name),
+                Mismatch::ArrayItems(index, items) => {
+                    Error::T0412ArgumentMustBeArrayOfType(span, index, name, items.to_string())
+                }
+            }
+        })
+    }
+
     fn trampoline(&self, mut result: &'a Value<'a>, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         while let Value::Lambda {
             ast,
@@ -1650,9 +1800,19 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 if let AstKind::Lambda {
                     ref body,
                     args: ref param_names,
+                    ref signature,
+                    ref name,
                     ..
                 } = ast.kind
                 {
+                    let checked;
+                    let args = match signature {
+                        Some(params) => {
+                            checked = self.check_signature(span, name, params, args, input)?;
+                            &checked[..]
+                        }
+                        None => args,
+                    };
                     // The body runs in a new scope inside the one the lambda
                     // was created in, not inside the caller's.
                     let previous = {
@@ -1673,7 +1833,21 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     Err(Error::T1006InvokedNonFunction(span))
                 }
             }
-            Value::NativeFn { name, ref func, .. } => {
+            Value::NativeFn {
+                name,
+                ref func,
+                signature,
+                ..
+            } => {
+                let checked;
+                let args = match signature {
+                    Some(signature) => {
+                        checked =
+                            self.check_signature(span, name, signature.params(), args, input)?;
+                        &checked[..]
+                    }
+                    None => args,
+                };
                 // Handle environment-dependent functions that need access to
                 // self.env, which is not available in FnContext.
                 match *name {
@@ -1700,6 +1874,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     "random" => {
                         return Ok(Value::number(self.arena, self.env.random_f64()));
                     }
+                    "eval" => return self.evaluate_text(span, input, args),
                     "uuid" => {
                         return Ok(Value::string(self.arena, &self.env.random_uuid()));
                     }

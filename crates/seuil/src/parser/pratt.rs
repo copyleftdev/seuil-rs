@@ -3,7 +3,7 @@
 //! Uses the Symbol trait pattern with null denotation (prefix) and left denotation (infix)
 //! to parse expressions according to operator precedence (binding powers).
 
-use crate::{Error, Result};
+use crate::{Error, Result, Span};
 
 use super::ast::*;
 use super::tokenizer::{Token, TokenKind};
@@ -131,6 +131,7 @@ impl Symbol for Token {
                 ))
             }
 
+            TokenKind::End => Err(Error::S0207UnexpectedEnd(self.span)),
             _ => Err(Error::S0211InvalidUnary(self.span, self.kind.to_string())),
         }
     }
@@ -214,6 +215,28 @@ impl Symbol for Token {
                 };
 
                 if is_lambda {
+                    let signature = if parser.token().kind == TokenKind::LeftAngleBracket {
+                        let start = parser.token().span;
+                        let text = parser.tokenizer.read_signature();
+                        parser.next_token()?;
+                        Some(crate::signature::parse(&text).map_err(|error| {
+                            use crate::signature::SignatureError::*;
+                            match error {
+                                TypeParameterNotAllowed { offset } => {
+                                    Error::S0401TypeParameterNotAllowed(Span::at(
+                                        start.start + offset,
+                                    ))
+                                }
+                                ChoiceWithTypeParameter { offset } => {
+                                    Error::S0402ChoiceWithTypeParameter(Span::at(
+                                        start.start + offset,
+                                    ))
+                                }
+                            }
+                        })?)
+                    } else {
+                        None
+                    };
                     parser.expect(TokenKind::LeftBrace)?;
                     let body = Box::new(parser.expression(0)?);
                     let func = Ast::new(
@@ -222,6 +245,7 @@ impl Symbol for Token {
                             args,
                             body,
                             thunk: false,
+                            signature,
                         },
                         self.span,
                     );
