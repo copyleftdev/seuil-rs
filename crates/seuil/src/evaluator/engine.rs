@@ -1,7 +1,7 @@
 //! Core evaluator engine for JSONata expressions.
 //!
 //! Walks the AST produced by the parser and produces a `Value` result.
-//! All values are arena-allocated; the scope lives inside the `Evaluator`
+//! All values and scope frames are arena-allocated; the scope cursor lives inside the `Evaluator`
 //! behind a `RefCell` so that nested native-fn calls never conflict.
 
 use bumpalo::collections::String as BumpString;
@@ -25,6 +25,17 @@ type TransformUpdate<'a> = (
 // Evaluator
 // ---------------------------------------------------------------------------
 
+/// Where the native stack currently is: the address of a local variable.
+///
+/// Only the distance between two such addresses is used, to tell how much
+/// stack evaluation has consumed. Taking an address and turning it into an
+/// integer is safe code.
+#[inline(never)]
+fn stack_address() -> usize {
+    let marker = 0u8;
+    std::ptr::addr_of!(marker) as usize
+}
+
 pub struct Evaluator<'a, 'env> {
     arena: &'a Bump,
     env: &'env dyn Environment,
@@ -34,6 +45,10 @@ pub struct Evaluator<'a, 'env> {
     max_depth: usize,
     time_limit_ms: Option<u64>,
     memory_limit_bytes: Option<usize>,
+    stack_limit_bytes: Option<usize>,
+    max_nesting: usize,
+    /// Address of a local in `new`, the reference point for stack use.
+    stack_base: usize,
     start_timestamp: u64,
     scope: std::cell::RefCell<ScopeStack<'a>>,
 }
@@ -57,8 +72,11 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             max_depth,
             time_limit_ms,
             memory_limit_bytes: None,
+            stack_limit_bytes: None,
+            max_nesting: usize::MAX,
+            stack_base: stack_address(),
             start_timestamp,
-            scope: std::cell::RefCell::new(ScopeStack::new()),
+            scope: std::cell::RefCell::new(ScopeStack::new(arena)),
         }
     }
 
@@ -66,6 +84,32 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     /// arena take more than `limit_bytes`. `None` means no limit.
     pub fn with_memory_limit(mut self, limit_bytes: Option<usize>) -> Self {
         self.memory_limit_bytes = limit_bytes;
+        self
+    }
+
+    /// Fail with [`Error::NestingLimitExceeded`] when an expression produces
+    /// a value with more than `limit` levels of arrays and objects. `None`
+    /// means no limit.
+    ///
+    /// Values are walked recursively when they are compared, serialized or
+    /// converted, so a value nested without bound overflows the stack. A loop
+    /// can build one without any deep recursion of its own.
+    pub fn with_nesting_limit(mut self, limit: Option<usize>) -> Self {
+        self.max_nesting = limit.unwrap_or(usize::MAX);
+        self
+    }
+
+    /// Fail with [`Error::StackLimitExceeded`] once evaluation has used more
+    /// than `limit_bytes` of native stack, measured from this call. `None`
+    /// means no limit.
+    ///
+    /// The depth limit counts nesting, but how much stack a level takes
+    /// depends on the build: an unoptimized build needs over ten times what
+    /// an optimized one does. This limit bounds the stack itself, so deep
+    /// recursion ends in an error and never in a stack overflow.
+    pub fn with_stack_limit(mut self, limit_bytes: Option<usize>) -> Self {
+        self.stack_limit_bytes = limit_bytes;
+        self.stack_base = stack_address();
         self
     }
 
@@ -109,6 +153,11 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 return Err(Error::TimeLimitExceeded { limit_ms: limit });
             }
         }
+        if let Some(limit) = self.stack_limit_bytes {
+            if self.stack_base.abs_diff(stack_address()) > limit {
+                return Err(Error::StackLimitExceeded { limit_bytes: limit });
+            }
+        }
         if let Some(limit) = self.memory_limit_bytes {
             // Bytes handed out so far: what the arena has reserved, less the
             // unused tail of its current chunk. Both are O(1) to read.
@@ -143,13 +192,21 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     /// Evaluate one AST node against a context value.
     pub fn evaluate(&self, node: &'a Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         self.depth.set(self.depth.get() + 1);
-        self.check_limits(node.span)?;
-
-        let result = self.evaluate_inner(node, input);
-
+        let result = self
+            .check_limits(node.span)
+            .and_then(|()| self.evaluate_inner(node, input));
         self.depth.set(self.depth.get() - 1);
 
         let mut result = result?;
+
+        // Checking every node's result keeps a value nested past the limit
+        // from ever being built upon.
+        if result.nesting() as usize > self.max_nesting {
+            return Err(Error::NestingLimitExceeded {
+                limit: self.max_nesting,
+                span: Some(node.span),
+            });
+        }
 
         // Apply predicates
         if let Some(ref filters) = node.predicates {
@@ -215,11 +272,11 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             AstKind::Path(ref steps) => self.evaluate_path(node, steps, input),
 
             AstKind::Lambda { .. } => {
-                let captures = self.scope.borrow().capture(self.arena);
+                let env = self.scope.borrow().current();
                 Ok(self.arena.alloc(Value::Lambda {
                     ast: node,
                     input,
-                    captures,
+                    env,
                 }))
             }
 
@@ -1523,9 +1580,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         while let Value::Lambda {
             ast,
             input: lambda_input,
-            ref captures,
-            ..
-        } = result
+            env,
+        } = *result
         {
             if let AstKind::Lambda {
                 ref body,
@@ -1537,17 +1593,19 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     ref proc, ref args, ..
                 } = body.kind
                 {
-                    {
-                        let mut scope = self.scope.borrow_mut();
-                        scope.push_scope();
-                        scope.restore_captures(captures);
-                    }
-                    let next = self.evaluate(proc, lambda_input)?;
-                    let mut evaluated_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        evaluated_args.push(self.evaluate(arg, lambda_input)?);
-                    }
-                    self.scope.borrow_mut().pop_scope();
+                    // The pending call is evaluated in the scope it was
+                    // written in, which is left again whatever the outcome.
+                    let previous = self.scope.borrow_mut().enter(env);
+                    let pending = (|| {
+                        let next = self.evaluate(proc, lambda_input)?;
+                        let mut evaluated_args = Vec::with_capacity(args.len());
+                        for arg in args {
+                            evaluated_args.push(self.evaluate(arg, lambda_input)?);
+                        }
+                        Ok((next, evaluated_args))
+                    })();
+                    self.scope.borrow_mut().leave(previous);
+                    let (next, evaluated_args) = pending?;
 
                     result = self.apply_once(proc.span, input, next, &evaluated_args)?;
                 } else {
@@ -1587,8 +1645,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             Value::Lambda {
                 ast,
                 input: lambda_input,
-                ref captures,
-                ..
+                env,
             } => {
                 if let AstKind::Lambda {
                     ref body,
@@ -1596,21 +1653,22 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     ..
                 } = ast.kind
                 {
-                    {
+                    // The body runs in a new scope inside the one the lambda
+                    // was created in, not inside the caller's.
+                    let previous = {
                         let mut scope = self.scope.borrow_mut();
-                        scope.push_scope();
-                        scope.restore_captures(captures);
+                        let previous = scope.enter(env);
                         for (i, param) in param_names.iter().enumerate() {
                             if let AstKind::Var(ref name) = param.kind {
                                 let val = args.get(i).copied().unwrap_or_else(|| self.undefined());
-                                let n = BumpString::from_str_in(name, self.arena);
-                                scope.bind(n.into_bump_str(), val);
+                                scope.bind(name, val);
                             }
                         }
-                    }
-                    let result = self.evaluate(body, lambda_input)?;
-                    self.scope.borrow_mut().pop_scope();
-                    Ok(result)
+                        previous
+                    };
+                    let result = self.evaluate(body, lambda_input);
+                    self.scope.borrow_mut().leave(previous);
+                    result
                 } else {
                     Err(Error::T1006InvokedNonFunction(span))
                 }
@@ -1671,7 +1729,14 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     arena: self.arena,
                     apply_fn: &apply_fn,
                 };
-                func(context, args)
+                // A built-in that calls back into the expression (`$map`,
+                // `$reduce`, `$sort`...) nests native frames that no AST node
+                // accounts for. Count it, so recursion through callbacks meets
+                // the depth limit like any other.
+                self.depth.set(self.depth.get() + 1);
+                let result = self.check_limits(span).and_then(|()| func(context, args));
+                self.depth.set(self.depth.get() - 1);
+                result
             }
             Value::Transformer {
                 pattern,
@@ -1717,7 +1782,15 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                         slot.unwrap_or_else(|| supplied.next().unwrap_or_else(|| self.undefined()))
                     })
                     .collect();
-                self.apply_once(span, input, func, &full)
+                // A partial of a partial of a partial... unwinds one native
+                // frame per layer without evaluating any node, so it counts
+                // as a level and meets the limits here.
+                self.depth.set(self.depth.get() + 1);
+                let result = self
+                    .check_limits(span)
+                    .and_then(|()| self.apply_once(span, input, func, &full));
+                self.depth.set(self.depth.get() - 1);
+                result
             }
             _ => Err(Error::T1006InvokedNonFunction(span)),
         }

@@ -1247,7 +1247,7 @@ fn to_words(num: u32) -> String {
     if num < 20 {
         below_20[num as usize].to_string()
     } else if num < 100 {
-        if num % 10 == 0 {
+        if num.is_multiple_of(10) {
             return tens[(num / 10) as usize].to_string();
         }
         let ten = tens_with_units[(num / 10) as usize];

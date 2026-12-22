@@ -19,6 +19,7 @@ use bumpalo::collections::String as BumpString;
 use bumpalo::collections::Vec as BumpVec;
 use bumpalo::Bump;
 
+use crate::evaluator::scope::Frame;
 use crate::parser::ast::{Ast, AstKind, RegexLiteral};
 use crate::{Error, Result, Span};
 
@@ -41,6 +42,40 @@ bitflags! {
 ///
 /// All values are allocated in a bumpalo arena for contiguous memory layout
 /// and zero per-value deallocation overhead.
+/// The items of an array, with how deeply they nest.
+///
+/// Reads like a slice. Items are added only through [`Value::push`], which
+/// keeps `nesting` exact: an item is immutable once it is in an array, so its
+/// own nesting can no longer change.
+#[derive(Clone)]
+pub struct Items<'a> {
+    vec: BumpVec<'a, &'a Value<'a>>,
+    nesting: u32,
+}
+
+impl<'a> Items<'a> {
+    fn from_vec(vec: BumpVec<'a, &'a Value<'a>>) -> Self {
+        let deepest = vec.iter().map(|item| item.nesting()).max().unwrap_or(0);
+        Self {
+            vec,
+            nesting: deepest.saturating_add(1),
+        }
+    }
+
+    fn push(&mut self, item: &'a Value<'a>) {
+        self.nesting = self.nesting.max(item.nesting().saturating_add(1));
+        self.vec.push(item);
+    }
+}
+
+impl<'a> std::ops::Deref for Items<'a> {
+    type Target = [&'a Value<'a>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.vec
+    }
+}
+
 pub enum Value<'a> {
     Undefined,
     Null,
@@ -50,13 +85,14 @@ pub enum Value<'a> {
     Bool(bool),
     String(BumpString<'a>),
     Regex(&'a RegexLiteral),
-    Array(BumpVec<'a, &'a Value<'a>>, ArrayFlags),
+    Array(Items<'a>, ArrayFlags),
     Object(ObjectMap<'a>),
     Range(Range<'a>),
     Lambda {
         ast: &'a Ast,
         input: &'a Value<'a>,
-        captures: BumpVec<'a, (BumpString<'a>, &'a Value<'a>)>,
+        /// The scope the lambda was created in.
+        env: &'a Frame<'a>,
     },
     NativeFn {
         name: &'a str,
@@ -161,7 +197,7 @@ impl<'a> Value<'a> {
     }
 
     pub fn array(arena: &'a Bump, flags: ArrayFlags) -> &'a mut Value<'a> {
-        arena.alloc(Value::Array(BumpVec::new_in(arena), flags))
+        arena.alloc(Value::Array(Items::from_vec(BumpVec::new_in(arena)), flags))
     }
 
     pub fn array_from(
@@ -169,7 +205,7 @@ impl<'a> Value<'a> {
         arr: BumpVec<'a, &'a Value<'a>>,
         flags: ArrayFlags,
     ) -> &'a mut Value<'a> {
-        arena.alloc(Value::Array(arr, flags))
+        arena.alloc(Value::Array(Items::from_vec(arr), flags))
     }
 
     pub fn array_with_capacity(
@@ -178,7 +214,7 @@ impl<'a> Value<'a> {
         flags: ArrayFlags,
     ) -> &'a mut Value<'a> {
         arena.alloc(Value::Array(
-            BumpVec::with_capacity_in(capacity, arena),
+            Items::from_vec(BumpVec::with_capacity_in(capacity, arena)),
             flags,
         ))
     }
@@ -200,7 +236,10 @@ impl<'a> Value<'a> {
         value: &'a Value<'a>,
         flags: ArrayFlags,
     ) -> &'a mut Value<'a> {
-        arena.alloc(Value::Array(bumpalo::vec![in arena; value], flags))
+        arena.alloc(Value::Array(
+            Items::from_vec(bumpalo::vec![in arena; value]),
+            flags,
+        ))
     }
 
     pub fn wrap_in_array_if_needed(
@@ -421,6 +460,18 @@ impl<'a> Value<'a> {
             .unwrap_or_else(|| Value::undefined(arena))
     }
 
+    /// How many arrays and objects are nested inside one another here: 0 for
+    /// a scalar, 1 for a flat array or object, and so on. O(1): containers
+    /// keep the figure up to date as items are added.
+    pub fn nesting(&self) -> u32 {
+        match self {
+            Value::Array(items, _) => items.nesting,
+            Value::Object(map) => map.nesting(),
+            Value::Range(_) => 1,
+            _ => 0,
+        }
+    }
+
     pub fn push(&mut self, value: &'a Value<'a>) {
         match self {
             Value::Array(ref mut a, _) => a.push(value),
@@ -522,7 +573,7 @@ impl<'a> Value<'a> {
             Value::Decimal(n) => arena.alloc(Value::Decimal(BumpString::from_str_in(n, arena))),
             Value::Bool(b) => arena.alloc(Value::Bool(*b)),
             Value::String(s) => arena.alloc(Value::String(s.clone())),
-            Value::Array(a, f) => Value::array_from(arena, a.clone(), *f),
+            Value::Array(a, f) => arena.alloc(Value::Array(a.clone(), *f)),
             Value::Object(o) => {
                 let mut new_map = ObjectMap::with_capacity_in(o.len(), arena);
                 for (k, v) in o.iter() {
@@ -530,15 +581,7 @@ impl<'a> Value<'a> {
                 }
                 arena.alloc(Value::Object(new_map))
             }
-            Value::Lambda {
-                ast,
-                input,
-                captures,
-            } => arena.alloc(Value::Lambda {
-                ast,
-                input,
-                captures: captures.clone(),
-            }),
+            Value::Lambda { ast, input, env } => arena.alloc(Value::Lambda { ast, input, env }),
             Value::NativeFn { name, arity, func } => arena.alloc(Value::NativeFn {
                 name,
                 arity: *arity,

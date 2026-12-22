@@ -24,6 +24,20 @@ jobs:
       - run: cargo clippy --workspace --features seuil/bigdecimal -- -D warnings
       - run: cargo build --workspace
 
+  msrv:
+    name: MSRV (1.88)
+    runs-on: ubuntu-latest
+    env:
+      # No lockfile is committed: pick dependency versions that support the
+      # toolchain instead of the newest ones.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - run: cargo check -p seuil
+      - run: cargo check -p seuil --features bigdecimal
+      - run: cargo test -p seuil --no-run
+
   test:
     name: Test Suite
     runs-on: ubuntu-latest

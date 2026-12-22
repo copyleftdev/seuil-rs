@@ -32,6 +32,9 @@ pub struct ObjectMap<'a> {
     entries: BumpVec<'a, (&'a str, &'a Value<'a>)>,
     /// Built once the map grows past [`LINEAR_SCAN_MAX`] entries.
     index: Option<&'a mut Index<'a>>,
+    /// One more than the deepest nesting of any value ever inserted. A
+    /// removal does not lower it, so it can overstate, never understate.
+    nesting: u32,
 }
 
 impl<'a> ObjectMap<'a> {
@@ -39,6 +42,7 @@ impl<'a> ObjectMap<'a> {
         Self {
             entries: BumpVec::new_in(arena),
             index: None,
+            nesting: 1,
         }
     }
 
@@ -46,7 +50,13 @@ impl<'a> ObjectMap<'a> {
         Self {
             entries: BumpVec::with_capacity_in(capacity, arena),
             index: None,
+            nesting: 1,
         }
+    }
+
+    /// See [`Value::nesting`].
+    pub fn nesting(&self) -> u32 {
+        self.nesting
     }
 
     pub fn len(&self) -> usize {
@@ -80,6 +90,7 @@ impl<'a> ObjectMap<'a> {
     /// An existing key keeps its position and has its value replaced; the
     /// previous value is returned.
     pub fn insert(&mut self, key: &str, value: &'a Value<'a>) -> Option<&'a Value<'a>> {
+        self.nesting = self.nesting.max(value.nesting().saturating_add(1));
         if let Some(at) = self.position(key) {
             return Some(std::mem::replace(&mut self.entries[at].1, value));
         }

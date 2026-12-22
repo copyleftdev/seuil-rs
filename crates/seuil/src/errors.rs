@@ -133,6 +133,8 @@ pub enum Error {
     DepthLimitExceeded { limit: usize, span: Option<Span> },
     TimeLimitExceeded { limit_ms: u64 },
     MemoryLimitExceeded { limit_bytes: usize },
+    StackLimitExceeded { limit_bytes: usize },
+    NestingLimitExceeded { limit: usize, span: Option<Span> },
 
     // -----------------------------------------------------------------------
     // Internal errors (should never surface to users)
@@ -217,6 +219,8 @@ impl Error {
             Error::DepthLimitExceeded { .. } => "U1001",
             Error::TimeLimitExceeded { .. } => "U1001",
             Error::MemoryLimitExceeded { .. } => "U1002",
+            Error::StackLimitExceeded { .. } => "U1001",
+            Error::NestingLimitExceeded { .. } => "U1001",
             Error::UnsupportedNode(..) => "U9999",
             Error::InvalidJsonInput(..) => "U9998",
         }
@@ -284,6 +288,7 @@ impl Error {
             | Error::UnsupportedNode(s, _) => Some(*s),
 
             Error::DepthLimitExceeded { span, .. } => *span,
+            Error::NestingLimitExceeded { span, .. } => *span,
 
             _ => None,
         }
@@ -539,6 +544,15 @@ impl fmt::Display for Error {
             Error::MemoryLimitExceeded { limit_bytes } => write!(
                 f,
                 "Memory limit exceeded: exceeded {} byte limit",
+                limit_bytes
+            ),
+            Error::NestingLimitExceeded { limit, .. } => write!(
+                f,
+                "Nesting limit exceeded: a value has more than {limit} levels of arrays and objects"
+            ),
+            Error::StackLimitExceeded { limit_bytes } => write!(
+                f,
+                "Stack limit exceeded: expression nested or recursed past {} bytes of stack",
                 limit_bytes
             ),
             Error::UnsupportedNode(_, desc) => write!(f, "Unsupported node: {desc}"),

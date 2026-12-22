@@ -6,7 +6,7 @@ Contributions to seuil-rs are welcome. This page covers development setup, testi
 
 ### Prerequisites
 
-- Rust 1.77.0+ (stable)
+- Rust 1.88.0+ (stable)
 - Rust nightly (for fuzzing only)
 
 ### Clone and Build

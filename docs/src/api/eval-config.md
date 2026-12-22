@@ -15,6 +15,12 @@ pub struct EvalConfig<'a> {
     /// Maximum memory usage in bytes. Default: None (unlimited).
     pub memory_limit_bytes: Option<usize>,
 
+    /// Maximum native stack in bytes. Default: 1 MiB.
+    pub max_stack_bytes: Option<usize>,
+
+    /// Maximum nesting of arrays and objects in a value. Default: 128.
+    pub max_nesting: Option<usize>,
+
     /// The environment providing time, randomness, and UUIDs.
     /// Default: RealEnvironment.
     pub environment: &'a dyn Environment,
@@ -30,10 +36,12 @@ let config = EvalConfig::default();
 // max_depth: Some(1000)
 // time_limit_ms: Some(5000)       -- 5 seconds
 // memory_limit_bytes: None         -- unlimited
+// max_stack_bytes: Some(1048576)  -- 1 MiB
+// max_nesting: Some(128)
 // environment: &RealEnvironment
 ```
 
-The defaults are safe for most use cases. The 5-second timeout prevents runaway expressions, and the 1000-depth limit prevents stack overflows from deeply recursive expressions.
+The defaults are safe for most use cases. The 5-second timeout prevents runaway expressions, and the depth and stack limits together prevent stack overflows from deeply recursive expressions.
 
 ## Fields
 
@@ -66,6 +74,29 @@ let config = EvalConfig {
 ```
 
 When exceeded, returns `Error::TimeLimitExceeded` (code `U1001`).
+
+### max_stack_bytes
+
+Maximum native stack, in bytes, that one evaluation may use. Deep nesting or recursion that passes it returns `Error::StackLimitExceeded` (code `U1001`) instead of overflowing the stack, which would abort the process.
+
+Default is 1 MiB: half of the 2 MiB stack Rust gives a spawned thread. How much stack one level of recursion takes depends on the build. An optimized build uses about 750 KiB at the default depth limit of 1000, so there the depth limit comes first. An unoptimized build uses more than ten times as much per level and reaches the stack limit after roughly 30 levels of recursion.
+
+Raise it when the calling thread has a larger stack:
+
+```rust
+let config = EvalConfig {
+    max_stack_bytes: Some(6 * 1024 * 1024),  // main thread, 8 MiB stack
+    ..Default::default()
+};
+```
+
+### max_nesting
+
+Maximum levels of arrays and objects nested in one another, in any value the expression produces. Past it the evaluation returns `Error::NestingLimitExceeded` (code `U1001`).
+
+A loop can nest a value thousands of levels deep without any deep recursion: `$reduce([1..100000], function($a, $i) { {"a": $a} }, {})`. Comparing, serializing or returning such a value recurses once per level and would overflow the stack. The default of 128 is the depth `serde_json` accepts when it parses JSON text, so any document read that way fits.
+
+The limits cover what the expression does. The input is converted before they apply: a `serde_json::Value` built in code and nested deeper than the stack allows is the caller's to avoid.
 
 ### memory_limit_bytes
 
@@ -147,6 +178,8 @@ let config = EvalConfig {
     max_depth: None,
     time_limit_ms: None,
     memory_limit_bytes: None,
+    max_stack_bytes: None,  // only if the thread's stack is large enough
+    max_nesting: None,
     ..Default::default()
 };
 ```
