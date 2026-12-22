@@ -6,6 +6,7 @@
 
 pub mod array;
 pub mod datetime;
+pub mod format;
 pub mod hof;
 #[cfg(not(feature = "bigdecimal"))]
 pub mod numeric;
@@ -158,6 +159,10 @@ pub fn bind_all_natives<'a>(scope: &mut ScopeStack<'a>, arena: &'a Bump) {
     bind_native!(scope, arena, "shuffle", 1, array::fn_shuffle);
     bind_native!(scope, arena, "distinct", 1, array::fn_distinct);
     bind_native!(scope, arena, "zip", 2, array::fn_zip);
+    bind_native!(scope, arena, "formatBase", 2, format::fn_format_base);
+    bind_native!(scope, arena, "formatNumber", 3, format::fn_format_number);
+    bind_native!(scope, arena, "formatInteger", 2, format::fn_format_integer);
+    bind_native!(scope, arena, "parseInteger", 2, format::fn_parse_integer);
     bind_native!(scope, arena, "flatten", 1, array::fn_flatten);
 
     // --- Object functions ---

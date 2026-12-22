@@ -92,7 +92,14 @@ pub enum Error {
     D3060SqrtNegative(Span, String),
     D3061PowUnrepresentable(Span, String, String),
     D3070InvalidDefaultSort(Span),
+    /// A `$formatNumber` picture string breaks one of the rules D3080 to D3093.
+    PictureStringInvalid {
+        code: &'static str,
+    },
+    D3100RadixOutOfRange(Span, String),
     D3110InvalidDateTimeString(String),
+    D3130FormatNotSupported(String),
+    D3131MixedDigitGroups(String),
     D3132UnknownComponent(String),
     D3133PictureStringNameModifier(String),
     D3134TooManyTzDigits(String),
@@ -130,11 +137,23 @@ pub enum Error {
     // -----------------------------------------------------------------------
     // Resource limit errors
     // -----------------------------------------------------------------------
-    DepthLimitExceeded { limit: usize, span: Option<Span> },
-    TimeLimitExceeded { limit_ms: u64 },
-    MemoryLimitExceeded { limit_bytes: usize },
-    StackLimitExceeded { limit_bytes: usize },
-    NestingLimitExceeded { limit: usize, span: Option<Span> },
+    DepthLimitExceeded {
+        limit: usize,
+        span: Option<Span>,
+    },
+    TimeLimitExceeded {
+        limit_ms: u64,
+    },
+    MemoryLimitExceeded {
+        limit_bytes: usize,
+    },
+    StackLimitExceeded {
+        limit_bytes: usize,
+    },
+    NestingLimitExceeded {
+        limit: usize,
+        span: Option<Span>,
+    },
 
     // -----------------------------------------------------------------------
     // Internal errors (should never surface to users)
@@ -186,7 +205,11 @@ impl Error {
             Error::D3060SqrtNegative(..) => "D3060",
             Error::D3061PowUnrepresentable(..) => "D3061",
             Error::D3070InvalidDefaultSort(..) => "D3070",
+            Error::PictureStringInvalid { code } => code,
+            Error::D3100RadixOutOfRange(..) => "D3100",
             Error::D3110InvalidDateTimeString(..) => "D3110",
+            Error::D3130FormatNotSupported(..) => "D3130",
+            Error::D3131MixedDigitGroups(..) => "D3131",
             Error::D3132UnknownComponent(..) => "D3132",
             Error::D3133PictureStringNameModifier(..) => "D3133",
             Error::D3134TooManyTzDigits(..) => "D3134",
@@ -423,6 +446,37 @@ impl fmt::Display for Error {
             Error::D3070InvalidDefaultSort(_) => write!(
                 f,
                 "The single argument form of the sort function can only be applied to an array of strings or an array of numbers"
+            ),
+            Error::PictureStringInvalid { code } => {
+                let reason = match *code {
+                    "D3080" => "has more than one pattern separator",
+                    "D3081" => "has more than one decimal separator",
+                    "D3082" => "has more than one percent sign",
+                    "D3083" => "has more than one per-mille sign",
+                    "D3084" => "has both a percent and a per-mille sign",
+                    "D3085" => "has no digit in its mantissa",
+                    "D3086" => "has a passive character between active ones",
+                    "D3087" => "has a grouping separator next to the decimal separator",
+                    "D3088" => "has a grouping separator at the end of the integer part",
+                    "D3089" => "has two adjacent grouping separators",
+                    "D3090" => "has a mandatory digit before an optional one in the integer part",
+                    "D3091" => "has a mandatory digit after an optional one in the fractional part",
+                    "D3092" => "has a percent or per-mille sign together with an exponent",
+                    _ => "has an exponent part that is not all digits",
+                };
+                write!(f, "The picture string of $formatNumber {reason}")
+            }
+            Error::D3100RadixOutOfRange(_, radix) => write!(
+                f,
+                "The radix of $formatBase must be between 2 and 36. It was given {radix}"
+            ),
+            Error::D3130FormatNotSupported(picture) => write!(
+                f,
+                "Formatting or parsing an integer as a sequence starting with \"{picture}\" is not supported"
+            ),
+            Error::D3131MixedDigitGroups(picture) => write!(
+                f,
+                "In the picture \"{picture}\", all decimal digits must be from the same digit group"
             ),
             Error::D3110InvalidDateTimeString(m) => write!(
                 f,
