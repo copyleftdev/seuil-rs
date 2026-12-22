@@ -1,6 +1,6 @@
 # Testing Philosophy
 
-seuil-rs employs a multi-layered testing strategy to achieve 99.6% JSONata spec compliance with zero panics on any input.
+seuil-rs employs a multi-layered testing strategy to track JSONata spec compliance and to keep evaluation free of panics on any input.
 
 ## Testing Layers
 
@@ -119,10 +119,17 @@ Fuzzing finds inputs that reach new code paths, which is especially effective at
 
 ## Spec Compliance
 
-seuil-rs is tested against the official JSONata test suite. The compliance rate of 99.6% means:
+seuil-rs is tested against the official JSONata test suite: 1,267 of its 1,580 cases pass.
 
-- The vast majority of JSONata expressions produce identical results to the reference implementation
-- The remaining 0.4% are documented deviations, typically in obscure edge cases of date/time formatting or numeric precision
+- The passing cases live under `tests/testsuite/groups/`. `tests/official_suite.rs` fails if any of them stops passing, so CI holds this line
+- The 313 cases not supported yet live under `tests/testsuite/skip/` and are not run. Most cover `$formatInteger`, `$parseInteger`, `$formatNumber`, function signatures, the parent operator and transforms
+- With the `bigdecimal` feature, 11 cases differ on purpose (numeric strings are accepted and results are not limited to a double); the test lists them by name
+
+To find skipped cases that have started passing and can move to `groups/`:
+
+```bash
+SEUIL_PROBE_SKIPPED=1 cargo test --release -p seuil --test official_suite -- --nocapture | grep '^PROBE.*PASS'
+```
 
 ## Running the Full Suite
 

@@ -39,7 +39,7 @@ fn eval_safe(
     let input = Value::from_json(&arena, json_input);
     evaluator.bind_natives();
 
-    match evaluator.evaluate(&ast, input) {
+    match evaluator.evaluate_input(&ast, input) {
         Ok(_) => Ok(()),
         Err(e) => Err(format!("EvalError: {e}")),
     }

@@ -1,6 +1,6 @@
 # JSONata Language
 
-seuil-rs implements the [JSONata](https://jsonata.org/) query and transformation language with 99.6% spec compliance. This section covers the language features supported by seuil.
+seuil-rs implements the [JSONata](https://jsonata.org/) query and transformation language and passes 80% of the official test suite (1,267 of 1,580 cases). This section covers the language features supported by seuil.
 
 ## Overview
 

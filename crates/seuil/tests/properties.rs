@@ -33,7 +33,7 @@ fn eval_with_limits(
     evaluator.bind_natives();
 
     let result = evaluator
-        .evaluate(&ast, input)
+        .evaluate_input(&ast, input)
         .map_err(|e| format!("{e}"))?;
 
     Ok(result.serialize(false))

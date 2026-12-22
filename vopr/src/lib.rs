@@ -386,7 +386,7 @@ fn evaluate_with_limits(
     let input = Value::from_json(&arena, json_input);
     evaluator.bind_natives();
 
-    let _result = evaluator.evaluate(&ast, input)?;
+    let _result = evaluator.evaluate_input(&ast, input)?;
     Ok(())
 }
 
