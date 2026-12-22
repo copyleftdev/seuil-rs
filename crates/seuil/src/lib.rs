@@ -363,7 +363,7 @@ impl Seuil {
             }
         }
 
-        let result = evaluator.evaluate(&self.ast, input_val)?;
+        let result = evaluator.evaluate_input(&self.ast, input_val)?;
         Ok(value_to_json(result))
     }
 }

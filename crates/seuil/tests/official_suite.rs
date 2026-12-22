@@ -1,8 +1,18 @@
 //! Official JSONata test suite runner.
 //!
 //! Discovers all JSON test case files from `tests/testsuite/` and `tests/customsuite/`,
-//! runs each test case, and reports pass/fail/skip counts without failing the test binary.
-//! This gives us a progress metric as we implement more JSONata features.
+//! runs each test case, and reports pass/fail/skip counts.
+//!
+//! Cases under a `skip/` directory are known not to pass yet and are not run.
+//! Every other case must pass, or the test fails. With the `bigdecimal`
+//! feature the cases in [`BIGDECIMAL_DIVERGENCES`] are expected to differ.
+//!
+//! To find skipped cases that have started passing and can move out of
+//! `skip/`, run:
+//!
+//! ```text
+//! SEUIL_PROBE_SKIPPED=1 cargo test --release -p seuil --test official_suite -- --nocapture | grep '^PROBE.*PASS'
+//! ```
 
 use std::collections::HashMap;
 use std::fs;
@@ -233,7 +243,15 @@ fn run_single_test(tc: &TestCase, input: &serde_json::Value) -> std::result::Res
     // Build config
     let mut config = EvalConfig::default();
     if let Some(tl) = tc.timelimit {
-        config.time_limit_ms = Some(tl);
+        // The limits in the fixtures were tuned for the reference
+        // implementation. Where a case expects a result, an unoptimized build
+        // on a busy machine can need longer, so only cases that expect an
+        // error (a runaway expression being stopped) keep theirs as written.
+        config.time_limit_ms = Some(if tc.expected_code.is_some() {
+            tl
+        } else {
+            tl.max(GENEROUS_TIME_LIMIT_MS)
+        });
     }
     if let Some(d) = tc.depth {
         config.max_depth = Some(d);
@@ -334,8 +352,45 @@ struct GroupStats {
     skip: usize,
 }
 
+/// Cases where decimal arithmetic differs from JSONata on purpose: numeric
+/// strings are accepted as numbers, and results are neither rounded to 15
+/// digits nor limited to the range of a double.
+#[cfg(feature = "bigdecimal")]
+const BIGDECIMAL_DIVERGENCES: &[&str] = &[
+    "testsuite/groups/function-average/case005.json",
+    "testsuite/groups/function-average/case006.json",
+    "testsuite/groups/function-max/case005.json",
+    "testsuite/groups/function-max/case006.json",
+    "testsuite/groups/function-max/case019.json",
+    "testsuite/groups/function-max/case020.json",
+    "testsuite/groups/function-number/case008.json",
+    "testsuite/groups/function-power/case006.json",
+    "testsuite/groups/function-string/case001.json",
+    "testsuite/groups/literals/case008.json",
+    "testsuite/groups/numeric-operators/case014.json",
+];
+#[cfg(not(feature = "bigdecimal"))]
+const BIGDECIMAL_DIVERGENCES: &[&str] = &[];
+
+/// Time allowed for a case that is expected to produce a result.
+const GENEROUS_TIME_LIMIT_MS: u64 = 120_000;
+
+/// Stack for the thread that runs the suite. Some cases recurse to the depth
+/// limit on purpose, and an unoptimized build needs far more stack per level
+/// than the 2 MB a test thread gets.
+const SUITE_STACK_BYTES: usize = 256 * 1024 * 1024;
+
 #[test]
 fn run_official_test_suite() {
+    std::thread::Builder::new()
+        .stack_size(SUITE_STACK_BYTES)
+        .spawn(official_test_suite)
+        .expect("spawn suite thread")
+        .join()
+        .expect("official test suite failed");
+}
+
+fn official_test_suite() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let tests_dir = manifest_dir.join("tests");
 
@@ -343,6 +398,7 @@ fn run_official_test_suite() {
     let mut total_fail: usize = 0;
     let mut total_skip: usize = 0;
     let mut errors: Vec<String> = Vec::new();
+    let mut failed_cases: Vec<String> = Vec::new();
     let mut group_stats: HashMap<String, GroupStats> = HashMap::new();
 
     // Collect all JSON test files from both suites (excluding datasets/)
@@ -401,6 +457,7 @@ fn run_official_test_suite() {
             Ok(c) => c,
             Err(e) => {
                 total_fail += 1;
+                failed_cases.push(relative.display().to_string());
                 errors.push(format!("{}: read error: {}", relative.display(), e));
                 continue;
             }
@@ -408,8 +465,24 @@ fn run_official_test_suite() {
 
         let json: serde_json::Value = match serde_json::from_str(&content) {
             Ok(j) => j,
+            Err(_) if is_skip => {
+                // Two skipped fixtures hold lone UTF-16 surrogates, which a
+                // Rust string cannot represent, so the file itself does not
+                // parse. Each holds one case.
+                total_skip += 1;
+                group_stats
+                    .entry(group_name.clone())
+                    .or_insert(GroupStats {
+                        pass: 0,
+                        fail: 0,
+                        skip: 0,
+                    })
+                    .skip += 1;
+                continue;
+            }
             Err(e) => {
                 total_fail += 1;
+                failed_cases.push(relative.display().to_string());
                 errors.push(format!("{}: JSON parse error: {}", relative.display(), e));
                 continue;
             }
@@ -439,6 +512,18 @@ fn run_official_test_suite() {
             if is_skip {
                 total_skip += 1;
                 stats.skip += 1;
+                if std::env::var_os("SEUIL_PROBE_SKIPPED").is_some() {
+                    let input = resolve_data(tc, &suite_root);
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run_single_test(tc, &input)
+                    }));
+                    let verdict = match outcome {
+                        Ok(Ok(())) => "PASS".to_string(),
+                        Ok(Err(m)) => format!("FAIL {}", m.chars().take(160).collect::<String>()),
+                        Err(_) => "PANIC".to_string(),
+                    };
+                    println!("PROBE\t{}\t{}\t{}", group_name, case_label, verdict);
+                }
                 continue;
             }
 
@@ -457,6 +542,7 @@ fn run_official_test_suite() {
                 Ok(Err(msg)) => {
                     total_fail += 1;
                     stats.fail += 1;
+                    failed_cases.push(format!("{}/{}", group_name, case_label));
                     errors.push(format!(
                         "{}/{}: expr=`{}` -- {}",
                         group_name, case_label, tc.expr, msg
@@ -465,6 +551,7 @@ fn run_official_test_suite() {
                 Err(_panic) => {
                     total_fail += 1;
                     stats.fail += 1;
+                    failed_cases.push(format!("{}/{}", group_name, case_label));
                     errors.push(format!(
                         "{}/{}: expr=`{}` -- PANICKED",
                         group_name, case_label, tc.expr
@@ -517,6 +604,27 @@ fn run_official_test_suite() {
     }
 
     println!();
-    // Do NOT assert -- just report. The test always passes so CI stays green
-    // while we incrementally improve coverage.
+    let unexpected: Vec<&String> = failed_cases
+        .iter()
+        .filter(|case| !BIGDECIMAL_DIVERGENCES.contains(&case.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "{} active case(s) failed: {:#?}",
+        unexpected.len(),
+        unexpected
+    );
+
+    // A listed divergence that passes again is no longer a divergence.
+    let stale: Vec<&&str> = BIGDECIMAL_DIVERGENCES
+        .iter()
+        .filter(|case| !failed_cases.iter().any(|failed| failed == *case))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "these cases pass and should leave BIGDECIMAL_DIVERGENCES: {:#?}",
+        stale
+    );
+
+    assert!(total_pass > 0, "no test cases were found");
 }

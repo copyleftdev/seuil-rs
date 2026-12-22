@@ -18,10 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   report an attempt to partially apply a non-function.
 - A regex can be applied with `~>`: `name ~> /hat/i` gives the first match, or
   nothing.
-- `Evaluator::with_memory_limit`.
+- `Evaluator::with_memory_limit` and `Evaluator::evaluate_input`.
 
 ### Fixed
 
+- Endless or very deep tail recursion overflowed the native stack and aborted
+  the process. Tail calls now run in a loop, so `($f := function() { $f() };
+  $f())` stops at the time limit with an error.
+- A top-level array input is treated as one value, as in JSONata: `phone[0]`
+  over an array of records gives the first phone of them all, and a predicate
+  on a path step applies to each item (`$.phone[0]`, `[...].a[0].b`).
+- The official test suite only reported its results. It now fails on any
+  failing case, and 211 cases that already passed moved out of `skip/`
+  (1,267 of 1,580 pass; the documentation said 99.6%).
 - `EvalConfig::memory_limit_bytes` was ignored. It is now enforced and returns
   `Error::MemoryLimitExceeded`.
 - Chaining two functions (`$trim ~> $uppercase`) through the `Seuil` API called

@@ -37,7 +37,7 @@ For exact decimal amounts such as `"100.30"`, see the optional
 
 ## Why seuil?
 
-- **99.6% JSONata spec compliance** — 1,054 of 1,058 active official test cases pass
+- **80% of the official JSONata test suite** — 1,267 of 1,580 cases pass, enforced in CI. The other 313 are not supported yet: mostly `$formatInteger`, `$parseInteger`, `$formatNumber`, function signatures, the parent operator and some transforms
 - **Zero `unsafe`** — `#![forbid(unsafe_code)]` enforced at the crate level
 - **Zero panics on any input** — malformed expressions and data return `Err`, never crash
 - **Compile once, evaluate many** — parse the expression once, run it against thousands of inputs
@@ -176,7 +176,7 @@ let config = EvalConfig::with_environment(&env);
 | Feature | seuil | jsonata-rs (Stedi) | jsonpath-rust | jmespath |
 |---|---|---|---|---|
 | Language | JSONata | JSONata | JSONPath | JMESPath |
-| Spec compliance | 99.6% | ~68% (self-described "incomplete") | N/A | N/A |
+| Official test suite | 80% (1,267 of 1,580) | ~68% (self-described "incomplete") | N/A | N/A |
 | Unsafe code | `forbid(unsafe_code)` | 4 blocks (incl. UB) | Uses unsafe | No unsafe |
 | Functions | 47 built-in | ~35 (14+ missing) | None | 50+ |
 | Higher-order functions | Full ($map, $filter, $reduce) | Stubs for some | No | Limited |
@@ -189,7 +189,7 @@ let config = EvalConfig::with_environment(&env);
 
 seuil is tested beyond typical crate standards:
 
-- **Official test suite**: 1,054 of 1,058 active JSONata test cases pass
+- **Official test suite**: 1,267 of 1,580 JSONata test cases pass, and CI fails if any of them stops passing. The 313 not yet supported sit in `tests/testsuite/skip/`
 - **VOPR campaigns**: 10,000+ seed verification with zero panics
 - **Chaos testing**: 9 fault injection categories — truncation, deep nesting, huge arrays, Unicode stress, type confusion, malformed input, resource exhaustion
 - **Property-based testing**: ~14,000 generated cases via proptest

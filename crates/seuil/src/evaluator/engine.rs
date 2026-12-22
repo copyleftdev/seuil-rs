@@ -125,6 +125,22 @@ impl<'a, 'env> Evaluator<'a, 'env> {
     // Top-level evaluate
     // -----------------------------------------------------------------------
 
+    /// Evaluate an expression against the input document.
+    ///
+    /// A top-level array is one input, not a sequence of inputs, so it is
+    /// wrapped for a path to see it as a single item: `phone[0]` over an array
+    /// of records gives the first phone of them all. `$` still gives the
+    /// array itself.
+    pub fn evaluate_input(&self, node: &'a Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
+        let context = if input.is_array() {
+            Value::wrap_in_array(self.arena, input, ArrayFlags::WRAPPED)
+        } else {
+            input
+        };
+        self.evaluate(node, context)
+    }
+
+    /// Evaluate one AST node against a context value.
     pub fn evaluate(&self, node: &'a Ast, input: &'a Value<'a>) -> Result<&'a Value<'a>> {
         self.depth.set(self.depth.get() + 1);
         self.check_limits(node.span)?;
@@ -752,12 +768,6 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             return Ok(result);
         }
 
-        // Determine whether stages (filters) should be applied per-item or
-        // to the aggregated result. When input is a SEQUENCE (from a previous
-        // path step or from evaluate_path wrapping), stages are per-item.
-        // When input is raw data (no SEQUENCE flag), stages apply to aggregate.
-        let stages_per_item = input.has_flags(ArrayFlags::SEQUENCE);
-
         let mut results: Vec<&'a Value<'a>> = Vec::new();
 
         for (item_index, item) in input.members().enumerate() {
@@ -771,13 +781,12 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
             let mut item_result = self.evaluate(step, item)?;
 
-            // Apply stages per-item when input is from a previous path step
-            if stages_per_item {
-                if let Some(ref stages) = step.stages {
-                    for stage in stages {
-                        if let AstKind::Filter(ref expr) = stage.kind {
-                            item_result = self.evaluate_filter(expr, item_result)?;
-                        }
+            // Stages (filters) apply to each item's result, never to the
+            // results of all items together.
+            if let Some(ref stages) = step.stages {
+                for stage in stages {
+                    if let AstKind::Filter(ref expr) = stage.kind {
+                        item_result = self.evaluate_filter(expr, item_result)?;
                     }
                 }
             }
@@ -787,7 +796,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             }
         }
 
-        let mut result: &'a Value<'a> = if last_step
+        let result: &'a Value<'a> = if last_step
             && results.len() == 1
             && results[0].is_array()
             && !results[0].has_flags(ArrayFlags::SEQUENCE)
@@ -807,13 +816,6 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             }
             result_seq
         };
-
-        // Apply stages to aggregate when input is raw data
-        if !stages_per_item {
-            if let Some(ref stages) = step.stages {
-                result = self.evaluate_stages(stages, result)?;
-            }
-        }
 
         Ok(result)
     }
@@ -1473,10 +1475,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             evaluated_args.push(val);
         }
 
-        let result = self.apply_function(proc_ast.span, input, evaluated_proc, &evaluated_args)?;
-
-        // Trampoline for thunks (TCO)
-        self.trampoline(result, input)
+        self.apply_function(proc_ast.span, input, evaluated_proc, &evaluated_args)
     }
 
     /// Partial application: `$f(?, 2)` yields a function that takes the
@@ -1550,7 +1549,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     }
                     self.scope.borrow_mut().pop_scope();
 
-                    result = self.apply_function(proc.span, input, next, &evaluated_args)?;
+                    result = self.apply_once(proc.span, input, next, &evaluated_args)?;
                 } else {
                     break;
                 }
@@ -1561,7 +1560,23 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         Ok(result)
     }
 
+    /// Call a function value and run any tail calls it ends in.
     pub fn apply_function(
+        &self,
+        span: Span,
+        input: &'a Value<'a>,
+        proc: &'a Value<'a>,
+        args: &[&'a Value<'a>],
+    ) -> Result<&'a Value<'a>> {
+        let result = self.apply_once(span, input, proc, args)?;
+        self.trampoline(result, input)
+    }
+
+    /// Call a function value once. A lambda that ends in a tail call returns
+    /// that call as a thunk, unevaluated, for [`Self::trampoline`] to run in a
+    /// loop. Running it here instead would nest one native stack frame per
+    /// tail call, and unbounded tail recursion would overflow the stack.
+    fn apply_once(
         &self,
         span: Span,
         input: &'a Value<'a>,
@@ -1595,11 +1610,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     }
                     let result = self.evaluate(body, lambda_input)?;
                     self.scope.borrow_mut().pop_scope();
-                    // Trampoline thunks (TCO) -- needed when apply_function
-                    // is called directly (e.g., from HOF apply_fn callbacks)
-                    // rather than through evaluate_function which does its own
-                    // trampoline.
-                    self.trampoline(result, input)
+                    Ok(result)
                 } else {
                     Err(Error::T1006InvokedNonFunction(span))
                 }
@@ -1645,6 +1656,13 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                                 args: &[&'a Value<'a>]|
                  -> Result<&'a Value<'a>> {
                     self.apply_function(span, input, proc, args)
+                };
+                // A function that defaults to the context value must see the
+                // top-level array itself, not the wrapper around it.
+                let input = if input.has_flags(ArrayFlags::WRAPPED) {
+                    input.get_member(0).unwrap_or_else(|| self.undefined())
+                } else {
+                    input
                 };
                 let context = FnContext {
                     name,
@@ -1699,7 +1717,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                         slot.unwrap_or_else(|| supplied.next().unwrap_or_else(|| self.undefined()))
                     })
                     .collect();
-                self.apply_function(span, input, func, &full)
+                self.apply_once(span, input, func, &full)
             }
             _ => Err(Error::T1006InvokedNonFunction(span)),
         }
@@ -1956,7 +1974,7 @@ mod tests {
         let ast = parser::parse(expr).expect("parse failed");
         let input = Value::from_json(&arena, json);
         let evaluator = Evaluator::new(&arena, &env, None, 1000, Some(5000));
-        let result = evaluator.evaluate(&ast, input).expect("eval failed");
+        let result = evaluator.evaluate_input(&ast, input).expect("eval failed");
         value_to_json(result)
     }
 
@@ -2234,7 +2252,7 @@ mod tests {
         let ast = parser::parse(&expr).expect("parse failed");
         let input = Value::null(&arena);
         let evaluator = Evaluator::new(&arena, &env, None, 5, Some(5000));
-        let result = evaluator.evaluate(&ast, input);
+        let result = evaluator.evaluate_input(&ast, input);
         assert!(result.is_err());
         match result.unwrap_err() {
             Error::DepthLimitExceeded { .. } => {} // expected
