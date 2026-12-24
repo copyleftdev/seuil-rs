@@ -68,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   groups the function's whole context, so `$map(...).x` with such a function
   could take gigabytes for a few thousand records. Many distinct keys no
   longer take quadratic time either.
+- `$sort` used native stack for every item, so sorting a few thousand items
+  with a function failed with `U1001`.
 - Grouping after an expression that is not a path (`$x{key: value}`) was
   ignored.
 - The wildcard `*` over an array of arrays skipped the inner items.
