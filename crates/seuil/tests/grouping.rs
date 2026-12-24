@@ -115,8 +115,16 @@ fn a_function_that_builds_objects_in_a_path_stays_small() {
 
 #[test]
 fn many_groups_keep_their_order_and_their_items() {
-    let result = eval("${k: a}", &records(6_000, 3_000)).unwrap();
-    let groups = result.as_object().unwrap();
-    assert_eq!(groups.len(), 3_000);
-    assert_eq!(result["g2999"], floats(json!([2999, 5999])));
+    // With a position binding the items are tuples, grouped by other code.
+    for expression in ["${k: a}", "$#$i{k: a}"] {
+        let result = eval(expression, &records(6_000, 3_000)).unwrap();
+        let groups = result.as_object().unwrap();
+        assert!(
+            groups
+                .keys()
+                .eq(&(0..3_000).map(|i| format!("g{i}")).collect::<Vec<_>>()),
+            "{expression}"
+        );
+        assert_eq!(result["g2999"], floats(json!([2999, 5999])), "{expression}");
+    }
 }

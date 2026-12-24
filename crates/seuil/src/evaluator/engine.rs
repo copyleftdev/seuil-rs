@@ -1421,7 +1421,9 @@ impl<'a, 'env> Evaluator<'a, 'env> {
             tuples: Vec<&'a Value<'a>>,
         }
 
+        // In order of first appearance, and where each key is in that order.
         let mut groups: Vec<Group<'a>> = Vec::new();
+        let mut places: HashMap<String, usize> = HashMap::new();
 
         for item in input.members() {
             let context = if item.is_object() {
@@ -1448,7 +1450,8 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                 }
                 let key_str = key.as_str().to_string();
 
-                if let Some(group) = groups.iter_mut().find(|g| g.key == key_str) {
+                if let Some(&place) = places.get(&key_str) {
+                    let group = &mut groups[place];
                     if group.pair_index != index {
                         if item.is_object() {
                             self.scope.borrow_mut().pop_scope();
@@ -1457,6 +1460,7 @@ impl<'a, 'env> Evaluator<'a, 'env> {
                     }
                     group.tuples.push(item);
                 } else {
+                    places.insert(key_str.clone(), groups.len());
                     groups.push(Group {
                         key: key_str,
                         pair_index: index,

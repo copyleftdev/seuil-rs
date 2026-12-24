@@ -153,3 +153,37 @@ fn a_value_nested_within_the_limit_is_returned() -> seuil::Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn sorting_does_not_use_stack_for_each_item() {
+    // In order already, in reverse, and with the default order.
+    for (sorted, first, last) in [
+        (
+            "$sort([1..8000], function($l, $r) { $l > $r })",
+            1.0_f64,
+            8e3_f64,
+        ),
+        ("$sort([1..8000], function($l, $r) { $l < $r })", 8e3, 1.0),
+        ("$sort($reverse([1..30000]))", 1.0, 3e4),
+    ] {
+        let source = format!("($s := {sorted}; [$count($s), $s[0], $s[-1]])");
+        let result = eval_on_thread(source.leak(), DEFAULT_STACK);
+        assert_eq!(
+            result.unwrap_or_else(|e| panic!("`{sorted}`: {e}")),
+            json!([first.max(last), first, last]),
+            "`{sorted}`"
+        );
+    }
+}
+
+#[test]
+fn sorting_keeps_equal_items_in_order() {
+    let result = eval_on_thread(
+        "$sort([1..9], function($l, $r) { $l % 3 > $r % 3 })",
+        DEFAULT_STACK,
+    );
+    assert_eq!(
+        result.unwrap(),
+        json!([3.0, 6.0, 9.0, 1.0, 4.0, 7.0, 2.0, 5.0, 8.0])
+    );
+}

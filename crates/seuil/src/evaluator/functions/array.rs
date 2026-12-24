@@ -175,33 +175,21 @@ fn merge<'a, F>(
 where
     F: Fn(&'a Value<'a>, &'a Value<'a>) -> Result<bool>,
 {
+    // A loop, not a call for each item: a long list would use up the stack.
     let mut merged = Vec::with_capacity(left.len() + right.len());
-    merge_iter(&mut merged, left, right, comp)?;
-    Ok(merged)
-}
-
-fn merge_iter<'a, F>(
-    result: &mut Vec<&'a Value<'a>>,
-    left: &[&'a Value<'a>],
-    right: &[&'a Value<'a>],
-    comp: &F,
-) -> Result<()>
-where
-    F: Fn(&'a Value<'a>, &'a Value<'a>) -> Result<bool>,
-{
-    if left.is_empty() {
-        result.extend(right);
-        Ok(())
-    } else if right.is_empty() {
-        result.extend(left);
-        Ok(())
-    } else if comp(left[0], right[0])? {
-        result.push(right[0]);
-        merge_iter(result, left, &right[1..], comp)
-    } else {
-        result.push(left[0]);
-        merge_iter(result, &left[1..], right, comp)
+    let (mut l, mut r) = (0, 0);
+    while l < left.len() && r < right.len() {
+        if comp(left[l], right[r])? {
+            merged.push(right[r]);
+            r += 1;
+        } else {
+            merged.push(left[l]);
+            l += 1;
+        }
     }
+    merged.extend_from_slice(&left[l..]);
+    merged.extend_from_slice(&right[r..]);
+    Ok(merged)
 }
 
 // ---------------------------------------------------------------------------
