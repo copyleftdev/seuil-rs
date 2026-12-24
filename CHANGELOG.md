@@ -60,6 +60,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An item without the group's key is left out of the groups, as in JSONata;
+  it was the error `T1003`. A key that is `null`, a number or a boolean still
+  is that error.
+- Grouping copied a group for every item added to it, so memory grew with the
+  square of the group's size. An object built inside a function in a path
+  groups the function's whole context, so `$map(...).x` with such a function
+  could take gigabytes for a few thousand records. Many distinct keys no
+  longer take quadratic time either.
 - Grouping after an expression that is not a path (`$x{key: value}`) was
   ignored.
 - The wildcard `*` over an array of arrays skipped the inner items.

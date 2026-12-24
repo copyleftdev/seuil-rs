@@ -4,6 +4,8 @@
 //! All values and scope frames are arena-allocated; the scope cursor lives inside the `Evaluator`
 //! behind a `RefCell` so that nested native-fn calls never conflict.
 
+use std::collections::HashMap;
+
 use bumpalo::collections::String as BumpString;
 use bumpalo::collections::Vec as BumpVec;
 use bumpalo::Bump;
@@ -1308,7 +1310,24 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         }
 
         // Non-tuple-stream path (original logic)
-        let mut groups: Vec<(String, &'a Value<'a>, usize)> = Vec::new();
+        struct Group<'a> {
+            key: String,
+            pair_index: usize,
+            first: &'a Value<'a>,
+            /// All items, once there is more than one. They are added in
+            /// place: copying the group for each item would take memory, which
+            /// the arena never gives back, in the square of its size.
+            all: Option<BumpVec<'a, &'a Value<'a>>>,
+        }
+
+        /// Up to this many groups, comparing keys one by one is quicker than
+        /// a map. Most object constructors have fewer.
+        const FEW: usize = 16;
+
+        // In order of first appearance, and where each key is in that order
+        // once there are more than a few.
+        let mut groups: Vec<Group<'a>> = Vec::new();
+        let mut places: HashMap<String, usize> = HashMap::new();
 
         let input = if input.is_array() && input.is_empty() {
             let arr = Value::array_with_capacity(self.arena, 1, input.get_flags());
@@ -1325,30 +1344,58 @@ impl<'a, 'env> Evaluator<'a, 'env> {
         for item in input.members() {
             for (index, (key_ast, _val_ast)) in object.iter().enumerate() {
                 let key = self.evaluate(key_ast, item)?;
+                if key.is_undefined() {
+                    // An item without the key belongs to no group.
+                    continue;
+                }
                 if !key.is_string() {
                     return Err(Error::T1003NonStringKey(span, format!("{key:?}")));
                 }
-                let key_str = key.as_str().to_string();
+                let key = key.as_str();
 
-                if let Some(group) = groups.iter_mut().find(|(k, _, _)| *k == key_str) {
-                    if group.2 != index {
-                        return Err(Error::D1009MultipleKeys(span, key_str));
-                    }
-                    let mut vals = BumpVec::new_in(self.arena);
-                    fn_append_internal(&mut vals, group.1);
-                    fn_append_internal(&mut vals, item);
-                    group.1 = Value::array_from(self.arena, vals, ArrayFlags::empty());
+                let place = if groups.len() <= FEW {
+                    groups.iter().position(|g| g.key == key.as_ref())
                 } else {
-                    groups.push((key_str, item, index));
+                    places.get(key.as_ref()).copied()
+                };
+                if let Some(place) = place {
+                    let group = &mut groups[place];
+                    if group.pair_index != index {
+                        return Err(Error::D1009MultipleKeys(span, key.to_string()));
+                    }
+                    let first = group.first;
+                    let all = group.all.get_or_insert_with(|| {
+                        let mut all = BumpVec::new_in(self.arena);
+                        fn_append_internal(&mut all, first);
+                        all
+                    });
+                    fn_append_internal(all, item);
+                } else {
+                    if groups.len() == FEW {
+                        places.extend(groups.iter().enumerate().map(|(i, g)| (g.key.clone(), i)));
+                    }
+                    if groups.len() >= FEW {
+                        places.insert(key.to_string(), groups.len());
+                    }
+                    groups.push(Group {
+                        key: key.to_string(),
+                        pair_index: index,
+                        first: item,
+                        all: None,
+                    });
                 }
             }
         }
 
         let result = Value::object(self.arena);
-        for (key, data, idx) in &groups {
-            let value = self.evaluate(&object[*idx].1, data)?;
+        for group in groups {
+            let data = match group.all {
+                Some(all) => Value::array_from(self.arena, all, ArrayFlags::empty()),
+                None => group.first,
+            };
+            let value = self.evaluate(&object[group.pair_index].1, data)?;
             if !value.is_undefined() {
-                result.insert(key, value);
+                result.insert(&group.key, value);
             }
         }
 
@@ -1390,6 +1437,9 @@ impl<'a, 'env> Evaluator<'a, 'env> {
 
             for (index, (key_ast, _)) in object.iter().enumerate() {
                 let key = self.evaluate(key_ast, context)?;
+                if key.is_undefined() {
+                    continue;
+                }
                 if !key.is_string() {
                     if item.is_object() {
                         self.scope.borrow_mut().pop_scope();
